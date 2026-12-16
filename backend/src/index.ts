@@ -190,8 +190,9 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
 
     // A role alone is not enough: publishing requires a real speaker seat.
     const participantRole = String(participant.role || "").toUpperCase();
-    const seatIndex = Number(participant.seatIndex);
+    const seatIndex = participant.seatIndex;
     const canPublish =
+      typeof seatIndex === "number" &&
       Number.isInteger(seatIndex) &&
       seatIndex >= 0 &&
       ["HOST", "ADMIN", "SPEAKER"].includes(participantRole);
