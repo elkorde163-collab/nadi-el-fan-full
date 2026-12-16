@@ -105,9 +105,7 @@ fun VoiceRoomsScreen(
     var selectedCategory by remember { mutableStateOf("All") }
     var showMineOnly by remember { mutableStateOf(false) }
     var detailsRoom by remember { mutableStateOf<VoiceRoom?>(null) }
-    var passcodePromptRoom by remember { mutableStateOf<VoiceRoom?>(null) }
-    var passcodeInput by remember { mutableStateOf("") }
-
+    
     val publicRooms = (publicRoomsState as? UiState.Success)?.data.orEmpty()
     val ownedRooms = (myOwnedRoomsState as? UiState.Success)?.data.orEmpty()
     val combined = remember(publicRooms, ownedRooms, showMineOnly, selectedCategory) {
@@ -115,14 +113,7 @@ fun VoiceRoomsScreen(
         if (selectedCategory == "All") base else base.filter { it.category == selectedCategory }
     }
 
-    val openOrPrompt: (VoiceRoom) -> Unit = { room ->
-        if (room.passwordProtected && room.ownerId != myProfile?.userId) {
-            passcodeInput = ""
-            passcodePromptRoom = room
-        } else {
-            onJoinRoom(room, "")
-        }
-    }
+    val openOrPrompt: (VoiceRoom) -> Unit = { room -> onJoinRoom(room, "") }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -249,7 +240,7 @@ fun VoiceRoomsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (room.passwordProtected) {
+                                    if (room.visibility == "PRIVATE") {
                                         Spacer(Modifier.width(6.dp))
                                         Icon(
                                             imageVector = Icons.Filled.Lock,
@@ -384,47 +375,7 @@ fun VoiceRoomsScreen(
         }
     }
 
-    if (passcodePromptRoom != null) {
-        AlertDialog(
-            onDismissRequest = { passcodePromptRoom = null },
-            containerColor = AubergineSurface,
-            shape = RoundedCornerShape(24.dp),
-            title = {
-                Text(
-                    text = passcodePromptRoom?.title ?: "",
-                    color = ChampagneGold,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                OutlinedTextField(
-                    value = passcodeInput,
-                    onValueChange = { passcodeInput = it },
-                    label = { Text(strings.passwordHint) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val target = passcodePromptRoom
-                        passcodePromptRoom = null
-                        if (target != null) onJoinRoom(target, passcodeInput)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryViolet)
-                ) {
-                    Text(strings.confirm)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { passcodePromptRoom = null }) {
-                    Text(strings.cancel, color = SecondaryMist)
-                }
-            }
-        )
-    }
+
 }
 
 @Composable
@@ -447,9 +398,7 @@ fun CreateVoiceRoomScreen(
     var categoryMenuExpanded by remember { mutableStateOf(false) }
     var visibility by remember { mutableStateOf("PUBLIC") }
     var seatCount by remember { mutableIntStateOf(8) }
-    var requirePassword by remember { mutableStateOf(false) }
-    var passcode by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
+     var errorText by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
 
     Column(
@@ -637,45 +586,18 @@ fun CreateVoiceRoomScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (visibility == "PRIVATE") {
                 Text(
-                    text = strings.requirePassword,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Switch(
-                    checked = requirePassword,
-                    onCheckedChange = { requirePassword = it },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = ChampagneGold,
-                        checkedTrackColor = PrimaryViolet
-                    )
-                )
-            }
-
-            if (requirePassword) {
-                OutlinedTextField(
-                    value = passcode,
-                    onValueChange = { passcode = it },
-                    placeholder = { Text(strings.passwordHint, color = SecondaryMist) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = PrimaryViolet,
-                        unfocusedBorderColor = VelvetBorder,
-                        focusedTextColor = PrimaryIvory,
-                        unfocusedTextColor = PrimaryIvory,
-                        focusedContainerColor = AubergineSurface,
-                        unfocusedContainerColor = AubergineSurface
-                    ),
+                    text = if (strings.isArabic)
+                        "الغرف الخاصة بالدعوة فقط: يضيف المالك الأعضاء من زر الدعوة داخل الغرفة."
+                    else
+                        "Private rooms are invitation-only. The owner can add members using Invite inside the room.",
+                    color = SecondaryMist,
+                    style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+
 
             if (errorText != null) {
                 Surface(
@@ -703,16 +625,10 @@ fun CreateVoiceRoomScreen(
                         } else {
                             "Please enter a room title (min 2 characters)"
                         }
-                    } else if (requirePassword && passcode.isBlank()) {
-                        errorText = if (strings.isArabic) {
-                            "يرجى إدخال كلمة مرور الغرفة"
-                        } else {
-                            "Please enter a room passcode"
-                        }
                     } else {
                         errorText = null
                         isSubmitting = true
-                        onCreateRoom(trimmed, category, visibility, seatCount, if (requirePassword) passcode else "") { err ->
+                        onCreateRoom(trimmed, category, visibility, seatCount, "") { err ->
                             isSubmitting = false
                             errorText = err
                         }
