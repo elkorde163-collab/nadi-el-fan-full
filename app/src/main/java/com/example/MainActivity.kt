@@ -630,6 +630,8 @@ private fun AuthenticatedNadiApp(
                         profile = myProfile,
                         isOwnProfile = true,
                         isAuthorized = true,
+                        loadError = (myProfileState as? UiState.Error)?.message,
+                        onRetryLoad = { mainVm.retryOwnProfileSetup() },
                         coinBalance = myWallet?.coins ?: 0L,
                         onOpenWallet = { navController.navigate(NadiRoutes.WALLET) },
                         onOpenSettings = { navController.navigate(NadiRoutes.SETTINGS) },
