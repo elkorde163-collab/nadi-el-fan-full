@@ -20,9 +20,11 @@ if (allowedOrigins.length > 0) {
 }
 
 const projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
+const databaseId = (process.env.FIRESTORE_DATABASE_ID || "(default)").trim();
 const webApiKey = (process.env.FIREBASE_WEB_API_KEY || "").trim();
-const firestoreBase = projectId
-  ? `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`
+const validDatabaseId = databaseId === "(default)" || /^[A-Za-z0-9_-]{1,63}$/.test(databaseId);
+const firestoreBase = projectId && validDatabaseId
+  ? `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${databaseId}/documents`
   : "";
 
 interface AuthedRequest extends Request {
@@ -79,7 +81,7 @@ async function requireFirebaseAuth(
     res.status(401).json({ error: "Missing Authorization Bearer token" });
     return;
   }
-  if (!projectId || !webApiKey) {
+  if (!projectId || !validDatabaseId || !webApiKey) {
     res.status(503).json({ error: "Firebase REST authentication is not configured" });
     return;
   }
