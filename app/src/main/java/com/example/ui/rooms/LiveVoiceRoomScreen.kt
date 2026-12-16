@@ -133,6 +133,7 @@ fun LiveVoiceRoomScreen(
     val notice by viewModel.roomNotice.collectAsStateWithLifecycle()
 
     var chatInput by remember { mutableStateOf("") }
+    var pendingMicEnable by remember { mutableStateOf(false) }
     var showAdminSheet by remember { mutableStateOf(false) }
     var showDetailsSheet by remember { mutableStateOf(false) }
     var showInviteSheet by remember { mutableStateOf(false) }
@@ -145,6 +146,7 @@ fun LiveVoiceRoomScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onMicPermissionChanged(granted)
+        pendingMicEnable = granted
     }
 
     LaunchedEffect(Unit) {
@@ -160,6 +162,17 @@ fun LiveVoiceRoomScreen(
 
     val room = (roomState as? UiState.Success)?.data
     val me = participants.firstOrNull { it.userId == myProfile?.userId }
+
+    LaunchedEffect(pendingMicEnable, me, viewModel.hasMicPermission.value) {
+        if (pendingMicEnable && viewModel.hasMicPermission.value) {
+            pendingMicEnable = false
+            if (me != null && me.role != "LISTENER" && me.seatIndex >= 0) {
+                viewModel.toggleMute(me)
+            } else {
+                viewModel.toggleRaiseHand(me)
+            }
+        }
+    }
 
     LaunchedEffect(participants) {
         if (participants.isNotEmpty()) {
@@ -597,10 +610,19 @@ fun LiveVoiceRoomScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(MidnightViolet.copy(alpha = 0.78f))
+                                .border(
+                                    1.dp,
+                                    ChampagneGold.copy(alpha = 0.18f),
+                                    RoundedCornerShape(22.dp)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val isSpeaker = me != null && me.role != "LISTENER"
+                            val isSpeaker = me != null && me.role != "LISTENER" && me.seatIndex >= 0
                             RoomControlAction(
                                 icon = if (audioState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
                                 label = if (audioState.isMuted) strings.unmute else strings.mute,
@@ -608,7 +630,10 @@ fun LiveVoiceRoomScreen(
                                 tint = if (!audioState.isMuted && isSpeaker) OnlineEmerald else PrimaryIvory,
                                 testTag = "room_mute_button",
                                 onClick = {
-                                    if (!viewModel.hasMicPermission.value) {
+                                    if (!isSpeaker) {
+                                        viewModel.toggleRaiseHand(me)
+                                    } else if (!viewModel.hasMicPermission.value) {
+                                        pendingMicEnable = true
                                         micLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     } else {
                                         viewModel.toggleMute(me)
