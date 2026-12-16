@@ -80,8 +80,68 @@ service cloud.firestore {
              data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
              data.totalSpent is int && data.totalSpent >= 0 &&
              data.totalEarned is int && data.totalEarned >= 0 &&
+             (!('lastTransferId' in data) || (data.lastTransferId is string && data.lastTransferId.size() <= 128)) &&
+             (!('lastTransferRecipientId' in data) || isValidId(data.lastTransferRecipientId)) &&
+             (!('lastTransferSenderId' in data) || isValidId(data.lastTransferSenderId)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function validGiftSenderWalletUpdate(userId) {
+      let transferId = incoming().lastTransferId;
+      let recipientId = incoming().lastTransferRecipientId;
+      let transactionPath = /databases/$(database)/documents/transactions/$(transferId);
+      let recipientPath = /databases/$(database)/documents/wallets/$(recipientId);
+      return transferId is string && transferId.size() >= 1 && transferId.size() <= 128 &&
+             isValidId(recipientId) && recipientId != userId &&
+             existsAfter(transactionPath) && !exists(transactionPath) &&
+             exists(recipientPath) && existsAfter(recipientPath) &&
+             getAfter(transactionPath).data.type == 'GIFT_SENT' &&
+             getAfter(transactionPath).data.senderId == userId &&
+             getAfter(transactionPath).data.recipientId == recipientId &&
+             getAfter(transactionPath).data.amount == existing().coins - incoming().coins &&
+             get(recipientPath).data.coins + getAfter(transactionPath).data.amount == getAfter(recipientPath).data.coins &&
+             getAfter(recipientPath).data.totalEarned == get(recipientPath).data.totalEarned + getAfter(transactionPath).data.amount &&
+             getAfter(recipientPath).data.lastTransferId == transferId &&
+             getAfter(recipientPath).data.lastTransferSenderId == userId;
+    }
+
+    function validGiftRecipientWalletUpdate(userId) {
+      let transferId = incoming().lastTransferId;
+      let senderId = incoming().lastTransferSenderId;
+      let transactionPath = /databases/$(database)/documents/transactions/$(transferId);
+      let senderPath = /databases/$(database)/documents/wallets/$(senderId);
+      return transferId is string && transferId.size() >= 1 && transferId.size() <= 128 &&
+             isValidId(senderId) && senderId == request.auth.uid && senderId != userId &&
+             existsAfter(transactionPath) && !exists(transactionPath) &&
+             exists(senderPath) && existsAfter(senderPath) &&
+             getAfter(transactionPath).data.type == 'GIFT_SENT' &&
+             getAfter(transactionPath).data.senderId == senderId &&
+             getAfter(transactionPath).data.recipientId == userId &&
+             getAfter(transactionPath).data.amount == incoming().coins - existing().coins &&
+             get(senderPath).data.coins - getAfter(transactionPath).data.amount == getAfter(senderPath).data.coins &&
+             getAfter(senderPath).data.totalSpent == get(senderPath).data.totalSpent + getAfter(transactionPath).data.amount &&
+             getAfter(senderPath).data.lastTransferId == transferId &&
+             getAfter(senderPath).data.lastTransferRecipientId == userId;
+    }
+
+    function validAtomicGiftTransaction(txId) {
+      let senderId = incoming().senderId;
+      let recipientId = incoming().recipientId;
+      let senderPath = /databases/$(database)/documents/wallets/$(senderId);
+      let recipientPath = /databases/$(database)/documents/wallets/$(recipientId);
+      return incoming().type == 'GIFT_SENT' &&
+             senderId == request.auth.uid && senderId != recipientId &&
+             incoming().participantUids.hasAll([senderId, recipientId]) &&
+             exists(senderPath) && exists(recipientPath) &&
+             getAfter(senderPath).data.lastTransferId == txId &&
+             getAfter(senderPath).data.lastTransferRecipientId == recipientId &&
+             getAfter(recipientPath).data.lastTransferId == txId &&
+             getAfter(recipientPath).data.lastTransferSenderId == senderId &&
+             get(senderPath).data.coins - incoming().amount == getAfter(senderPath).data.coins &&
+             getAfter(senderPath).data.totalSpent == get(senderPath).data.totalSpent + incoming().amount &&
+             get(recipientPath).data.coins + incoming().amount == getAfter(recipientPath).data.coins &&
+             getAfter(recipientPath).data.totalEarned == get(recipientPath).data.totalEarned + incoming().amount;
     }
 
     function isValidTransaction(data) {
@@ -318,9 +378,15 @@ service cloud.firestore {
                          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt']) &&
                           (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1)) ||
                          // Gift receipt XP/gift counter sync
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'xp', 'level', 'membershipTier', 'updatedAt']) &&
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'xp', 'level', 'membershipTier', 'updatedAt', 'lastGiftTransferId']) &&
                           incoming().giftsReceivedCount == existing().giftsReceivedCount + 1 &&
-                          incoming().xp >= existing().xp && incoming().xp <= existing().xp + 5000)
+                          incoming().xp > existing().xp && incoming().xp <= existing().xp + 5000 &&
+                          incoming().lastGiftTransferId is string &&
+                          existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)) &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.type == 'GIFT_SENT' &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.senderId == request.auth.uid &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.recipientId == userId &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.amount == incoming().xp - existing().xp)
                        );
       allow delete: if isValidId(userId) && isOwner(userId);
     }
@@ -363,6 +429,7 @@ service cloud.firestore {
                        incoming().senderId == request.auth.uid &&
                        request.auth.uid in incoming().participantUids &&
                        isValidTransaction(incoming()) &&
+                        validAtomicGiftTransaction(txId) &&
                        incoming().keys().hasAll(['senderId', 'senderName', 'recipientId', 'recipientName', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']) &&
                        incoming().keys().hasOnly(['senderId', 'senderName', 'recipientId', 'recipientName', 'roomId', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']);
       allow update, delete: if false;
@@ -478,20 +545,23 @@ service cloud.firestore {
                           (incoming().role == 'HOST' && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid)) &&
                          incoming().keys().hasAll(['userId', 'username', 'publicId', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'username', 'publicId', 'avatarUrl', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']);
-        allow update: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
-                         isValidRoomParticipant(incoming()) &&
-                         incoming().userId == existing().userId &&
-                         incoming().roomOwnerId == existing().roomOwnerId &&
-                         incoming().joinedAt == existing().joinedAt && (
-                           // Host or Admin controls speaker seats, roles, and mute
-                           ((request.auth.uid == existing().roomOwnerId || request.auth.uid in existing().roomAdminUids) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomAdminUids', 'updatedAt'])) ||
-                           // Self audio controls & raise hand (cannot self-promote role)
-                           (request.auth.uid == participantId &&
-                            (incoming().role == existing().role || (incoming().role == 'LISTENER' && incoming().seatIndex == -1)) &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'updatedAt']))
-                         );
-        allow delete: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
+        allow update: if isValidId(userId) && isSignedIn() && isValidWallet(incoming()) &&
+                        incoming().userId == existing().userId &&
+                        incoming().createdAt == existing().createdAt && (
+                          (isOwner(userId) &&
+                           incoming().coins < existing().coins &&
+                           incoming().totalEarned == existing().totalEarned &&
+                           incoming().totalSpent == existing().totalSpent + (existing().coins - incoming().coins) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalSpent', 'updatedAt', 'lastTransferId', 'lastTransferRecipientId']) &&
+                           validGiftSenderWalletUpdate(userId)) ||
+                          (request.auth.uid != userId &&
+                           incoming().coins > existing().coins &&
+                           incoming().totalSpent == existing().totalSpent &&
+                           incoming().totalEarned == existing().totalEarned + (incoming().coins - existing().coins) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalEarned', 'updatedAt', 'lastTransferId', 'lastTransferSenderId']) &&
+                           validGiftRecipientWalletUpdate(userId))
+                        );
+       allow delete: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
                          (participantId == request.auth.uid || existing().roomOwnerId == request.auth.uid || request.auth.uid in existing().roomAdminUids);
       }
 
