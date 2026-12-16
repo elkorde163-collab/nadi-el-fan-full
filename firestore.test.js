@@ -362,6 +362,28 @@ test("Voice rooms enforce host/admin roles, speaker promotion, and bans", async 
     })
   );
 
+  // A private room cannot be joined or read until the owner adds the user.
+  await assertSucceeds(alice.collection("rooms").doc("private_1").set({
+    ownerId: ALICE_UID, ownerName: "Alice", title: "Private Lounge", category: "Music",
+    visibility: "PRIVATE", passwordProtected: false, seatCount: 8, participantCount: 1,
+    active: true, memberUids: [ALICE_UID], adminUids: [ALICE_UID], bannedUids: [],
+    createdAt: ts, updatedAt: ts,
+  }));
+  await assertFails(bob.collection("rooms").doc("private_1").get());
+  await assertFails(bob.collection("rooms").doc("private_1").collection("participants").doc(BOB_UID).set({
+    userId: BOB_UID, username: "Bob", publicId: "NF100002", role: "LISTENER",
+    seatIndex: -1, muted: true, speaking: false, handRaised: false,
+    roomOwnerId: ALICE_UID, roomAdminUids: [ALICE_UID], joinedAt: ts, updatedAt: ts,
+  }));
+  await assertSucceeds(alice.collection("rooms").doc("private_1").update({
+    memberUids: [ALICE_UID, BOB_UID], updatedAt: pastDate(),
+  }));
+  await assertSucceeds(bob.collection("rooms").doc("private_1").collection("participants").doc(BOB_UID).set({
+    userId: BOB_UID, username: "Bob", publicId: "NF100002", role: "LISTENER",
+    seatIndex: -1, muted: true, speaking: false, handRaised: false,
+    roomOwnerId: ALICE_UID, roomAdminUids: [ALICE_UID], joinedAt: ts, updatedAt: ts,
+  }));
+
   // Filtered queries work
   await assertSucceeds(
     bob.collection("rooms").doc("room_1").collection("participants").where("roomOwnerId", "==", ALICE_UID).get()
