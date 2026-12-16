@@ -228,35 +228,51 @@ test("Wallet prevents arbitrary coin inflation and records immutable transaction
     })
   );
 
-  // Alice sends 500 coins gift to Bob
-  await assertSucceeds(
-    alice.collection("wallets").doc(ALICE_UID).update({
-      coins: 12000,
-      totalSpent: 500,
-      updatedAt: pastDate(),
-    })
-  );
-  await assertSucceeds(
+  // Neither side of a gift can be updated independently.
+  await assertFails(
     alice.collection("wallets").doc(BOB_UID).update({
       coins: 13000,
       totalEarned: 500,
       updatedAt: pastDate(),
     })
   );
-  await assertSucceeds(
-    alice.collection("transactions").doc("tx_1").set({
-      senderId: ALICE_UID,
-      senderName: "Alice",
-      recipientId: BOB_UID,
-      recipientName: "Bob",
-      giftId: "diamond",
-      giftName: "Diamond",
-      amount: 500,
-      type: "GIFT_SENT",
-      participantUids: [ALICE_UID, BOB_UID],
-      createdAt: pastDate(),
+  await assertFails(
+    alice.collection("wallets").doc(ALICE_UID).update({
+      coins: 12000,
+      totalSpent: 500,
+      updatedAt: pastDate(),
     })
   );
+
+  // A gift succeeds only as one atomic debit + credit + immutable ledger write.
+  const giftBatch = alice.batch();
+  giftBatch.update(alice.collection("wallets").doc(ALICE_UID), {
+    coins: 12000,
+    totalSpent: 500,
+    lastTransferId: "tx_1",
+    lastTransferRecipientId: BOB_UID,
+    updatedAt: pastDate(),
+  });
+  giftBatch.update(alice.collection("wallets").doc(BOB_UID), {
+    coins: 13000,
+    totalEarned: 500,
+    lastTransferId: "tx_1",
+    lastTransferSenderId: ALICE_UID,
+    updatedAt: pastDate(),
+  });
+  giftBatch.set(alice.collection("transactions").doc("tx_1"), {
+    senderId: ALICE_UID,
+    senderName: "Alice",
+    recipientId: BOB_UID,
+    recipientName: "Bob",
+    giftId: "diamond",
+    giftName: "Diamond",
+    amount: 500,
+    type: "GIFT_SENT",
+    participantUids: [ALICE_UID, BOB_UID],
+    createdAt: pastDate(),
+  });
+  await assertSucceeds(giftBatch.commit());
 
   // Charlie cannot read Alice/Bob's transaction
   const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
