@@ -126,7 +126,7 @@ class VoiceAudioEngine(context: Context) {
         override fun onTokenPrivilegeWillExpire(token: String?) {
             val channel = currentChannelId ?: return
             scope.launch {
-                val refreshed = fetchAgoraTokenIfConfigured(channel, currentIsBroadcaster)
+                val refreshed = fetchAgoraTokenIfConfigured(channel)
                 if (!refreshed.isNullOrBlank()) {
                     withContext(Dispatchers.Main) {
                         rtcEngine?.renewToken(refreshed)
@@ -184,7 +184,7 @@ class VoiceAudioEngine(context: Context) {
         if (appId != null) {
             applySpeakerphone(_state.value.isSpeakerphoneOn)
             try {
-                val token = fetchAgoraTokenIfConfigured(roomId, isBroadcaster)
+                val token = fetchAgoraTokenIfConfigured(roomId)
                     ?: throw IllegalStateException("Agora token unavailable. Check token server URL and Firebase sign-in.")
                 withContext(Dispatchers.Main) {
                     val config = RtcEngineConfig().apply {
@@ -239,10 +239,7 @@ class VoiceAudioEngine(context: Context) {
         }
     }
 
-    private suspend fun fetchAgoraTokenIfConfigured(
-        channelId: String,
-        isBroadcaster: Boolean
-    ): String? {
+    private suspend fun fetchAgoraTokenIfConfigured(channelId: String): String? {
         val baseUrl = BuildConfig.AGORA_TOKEN_SERVER_URL.trim().trimEnd('/')
         if (baseUrl.isBlank() || baseUrl.startsWith("YOUR_") || !baseUrl.startsWith("http")) {
             return null
@@ -254,9 +251,8 @@ class VoiceAudioEngine(context: Context) {
                 } catch (_: Exception) {
                     null
                 }
-                val role = if (isBroadcaster) "broadcaster" else "audience"
                 val builder = Request.Builder()
-                    .url("$baseUrl/api/agora/token?channel=$channelId&uid=0&role=$role")
+                    .url("$baseUrl/api/agora/token?channel=$channelId")
                     .get()
                 if (!idToken.isNullOrBlank()) {
                     builder.header("Authorization", "Bearer $idToken")
@@ -291,7 +287,7 @@ class VoiceAudioEngine(context: Context) {
                 val channel = currentChannelId
                 if (channel != null) {
                     scope.launch {
-                        val refreshed = fetchAgoraTokenIfConfigured(channel, true)
+                        val refreshed = fetchAgoraTokenIfConfigured(channel)
                         if (!refreshed.isNullOrBlank()) {
                             withContext(Dispatchers.Main) {
                                 rtcEngine?.renewToken(refreshed)
