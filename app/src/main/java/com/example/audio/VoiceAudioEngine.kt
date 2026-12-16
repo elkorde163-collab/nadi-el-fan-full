@@ -281,6 +281,21 @@ class VoiceAudioEngine(context: Context) {
                 if (isBroadcaster) Constants.CLIENT_ROLE_BROADCASTER
                 else Constants.CLIENT_ROLE_AUDIENCE
             )
+            // The room can be joined before Android permission is granted or before
+            // the user is promoted. Update the publish flag when either state changes.
+            val mediaOptions = ChannelMediaOptions().apply {
+                autoSubscribeAudio = true
+                publishMicrophoneTrack = isBroadcaster && hasMicPermission
+                clientRoleType = if (isBroadcaster) {
+                    Constants.CLIENT_ROLE_BROADCASTER
+                } else {
+                    Constants.CLIENT_ROLE_AUDIENCE
+                }
+            }
+            val updateCode = engine.updateChannelMediaOptions(mediaOptions)
+            if (updateCode != 0) {
+                Log.w(TAG, "Unable to update Agora microphone publishing options: $updateCode")
+            }
             val shouldMute = !isBroadcaster || _state.value.isMuted || !hasMicPermission
             engine.muteLocalAudioStream(shouldMute)
             if (roleChangedToBroadcaster) {
