@@ -103,63 +103,113 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Personalized Luxury Welcome & Quick Create Stage Bar (NO random user listings)
+        // Premium member welcome card — personal details only, never a public member listing.
         item {
             NadiGlassCard(elevated = true) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        NadiAvatar(
-                            name = myProfile?.username ?: "Nadi",
-                            avatarUrl = myProfile?.avatarUrl.orEmpty(),
-                            size = 48.dp,
-                            online = true,
-                            goldRing = true
+                        Text(
+                            text = if (strings.isArabic) "مساحتك الإبداعية" else "YOUR CREATIVE SPACE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ChampagneGold,
+                            fontWeight = FontWeight.Bold
                         )
-                        Column {
+                        Surface(
+                            color = PrimaryViolet.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, PrimaryViolet.copy(alpha = 0.38f))
+                        ) {
                             Text(
-                                text = if (strings.isArabic) {
-                                    "أهلاً، ${myProfile?.username ?: "عضو نادي الفن"}"
-                                } else {
-                                    "Welcome, ${myProfile?.username ?: "Member"}"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "ID: ${myProfile?.publicId ?: "NF------"} • Lv.${myProfile?.level ?: 1}",
+                                text = if (strings.isArabic) "عضوية نادي الفن" else "NADI EL FAN MEMBER",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGold
+                                color = SoftOrchid,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
-                    Button(
-                        onClick = onOpenCreateRoom,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = PrimaryViolet,
-                            contentColor = PrimaryIvory
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("home_quick_create_room")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (strings.isArabic) "غرفة" else "Stage",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            NadiAvatar(
+                                name = myProfile?.username ?: "Nadi",
+                                avatarUrl = myProfile?.avatarUrl.orEmpty(),
+                                size = 54.dp,
+                                online = true,
+                                goldRing = true
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (strings.isArabic) {
+                                        "أهلاً، ${myProfile?.username ?: "عضو نادي الفن"}"
+                                    } else {
+                                        "Welcome, ${myProfile?.username ?: "Member"}"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "ID: ${myProfile?.publicId ?: "NF------"}  •  Lv.${myProfile?.level ?: 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenCreateRoom,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PrimaryViolet,
+                                contentColor = PrimaryIvory
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                            modifier = Modifier.testTag("home_quick_create_room")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (strings.isArabic) "أنشئ غرفة" else "Create",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        ChampagneGold.copy(alpha = 0.48f),
+                                        PrimaryViolet.copy(alpha = 0.42f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Text(
+                        text = if (strings.isArabic) {
+                            "اكتشف المجالس الصوتية وابدأ مساحة تجمع أصحاب الاهتمامات المشتركة."
+                        } else {
+                            "Discover live voice stages and create a space around what inspires you."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -202,12 +252,25 @@ fun HomeScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(categories) { cat ->
                     val selected = cat == selectedCategory
+                    val categoryLabel = if (strings.isArabic) {
+                        when (cat) {
+                            "All" -> "الكل"
+                            "Music" -> "موسيقى"
+                            "Culture" -> "ثقافة"
+                            "Fun" -> "ترفيه"
+                            "Talk" -> "حوارات"
+                            "Poetry" -> "شعر"
+                            else -> cat
+                        }
+                    } else {
+                        cat
+                    }
                     FilterChip(
                         selected = selected,
                         onClick = { selectedCategory = cat },
                         label = {
                             Text(
-                                text = cat,
+                                text = categoryLabel,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         },
