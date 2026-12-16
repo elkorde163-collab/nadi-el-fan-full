@@ -848,10 +848,21 @@ fun DiscoverScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(categories) { cat ->
                         val selected = selectedCategory == cat
+                        val categoryLabel = if (strings.isArabic) {
+                            when (cat) {
+                                "All" -> "الكل"
+                                "Music" -> "موسيقى"
+                                "Culture" -> "ثقافة"
+                                "Fun" -> "ترفيه"
+                                "Talk" -> "حوارات"
+                                "Poetry" -> "شعر"
+                                else -> cat
+                            }
+                        } else cat
                         FilterChip(
                             selected = selected,
                             onClick = { selectedCategory = cat },
-                            label = { Text(cat) },
+                            label = { Text(categoryLabel) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = PrimaryViolet,
                                 selectedLabelColor = PrimaryIvory,
