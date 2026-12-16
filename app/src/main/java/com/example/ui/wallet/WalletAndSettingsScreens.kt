@@ -153,12 +153,19 @@ fun WalletScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("wallet_back")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.close, tint = MaterialTheme.colorScheme.onBackground)
             }
-            Text(
-                text = strings.myWallet,
-                style = MaterialTheme.typography.headlineSmall,
-                color = ChampagneGold,
-                fontWeight = FontWeight.Bold
-            )
+            Column {
+                Text(
+                    text = strings.myWallet,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = ChampagneGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (strings.isArabic) "رصيدك وسجل الهدايا والمعاملات" else "Your balance, gifts and transaction history",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Column(
