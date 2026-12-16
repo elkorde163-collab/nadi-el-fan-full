@@ -241,6 +241,8 @@ private fun AuthenticatedNadiApp(
     val isSearching by mainVm.isSearching.collectAsStateWithLifecycle()
     val hasSubmittedSearch by mainVm.hasSubmittedSearch.collectAsStateWithLifecycle()
     val authorizedProfiles by mainVm.authorizedProfiles.collectAsStateWithLifecycle()
+    val authorizedRoomUserIds by mainVm.authorizedRoomUserIds.collectAsStateWithLifecycle()
+    val profileLoadErrors by mainVm.profileLoadErrors.collectAsStateWithLifecycle()
     val bannerMessage by mainVm.bannerMessage.collectAsStateWithLifecycle()
 
     val myProfile = (myProfileState as? UiState.Success)?.data
@@ -643,7 +645,14 @@ private fun AuthenticatedNadiApp(
                     arguments = listOf(navArgument("userId") { type = NavType.StringType })
                 ) { entry ->
                     val targetUid = Uri.decode(entry.arguments?.getString("userId").orEmpty())
-                    val isAuthorized = remember(targetUid, searchResults, friendships, conversations, authorizedProfiles) {
+                    val isAuthorized = remember(
+                        targetUid,
+                        searchResults,
+                        friendships,
+                        conversations,
+                        authorizedProfiles,
+                        authorizedRoomUserIds
+                    ) {
                         mainVm.isProfileAuthorized(targetUid)
                     }
                     LaunchedEffect(targetUid, isAuthorized) {
@@ -687,6 +696,8 @@ private fun AuthenticatedNadiApp(
                         profile = targetProfile,
                         isOwnProfile = false,
                         isAuthorized = isAuthorized,
+                        loadError = profileLoadErrors[targetUid],
+                        onRetryLoad = { mainVm.loadAuthorizedProfile(targetUid) },
                         isFollowing = isFollowing,
                         isFriend = isFriend,
                         isBlocked = isBlocked,
