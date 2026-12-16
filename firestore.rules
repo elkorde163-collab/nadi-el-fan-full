@@ -392,7 +392,7 @@ service cloud.firestore {
                           (incoming().friendsCount == existing().friendsCount + 1 || incoming().friendsCount == existing().friendsCount - 1)) ||
                          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt']) &&
                           (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1)) ||
-                         // Gift receipt XP/gift counter sync
+                         // Gift XP/counters must match the sender's atomic gift ledger entry.
                          (incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'xp', 'level', 'membershipTier', 'updatedAt', 'lastGiftTransferId']) &&
                           incoming().giftsReceivedCount == existing().giftsReceivedCount + 1 &&
                           incoming().xp > existing().xp && incoming().xp <= existing().xp + 5000 &&
@@ -420,19 +420,18 @@ service cloud.firestore {
       allow update: if isValidId(userId) && isSignedIn() && isValidWallet(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Sender spending coins on a gift (cannot inflate own balance)
                          (isOwner(userId) &&
                           incoming().coins < existing().coins &&
                           incoming().totalEarned == existing().totalEarned &&
                           incoming().totalSpent == existing().totalSpent + (existing().coins - incoming().coins) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalSpent', 'updatedAt'])) ||
-                         // Recipient receiving gift coins
+                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalSpent', 'updatedAt', 'lastTransferId', 'lastTransferRecipientId']) &&
+                          validGiftSenderWalletUpdate(userId)) ||
                          (request.auth.uid != userId &&
                           incoming().coins > existing().coins &&
-                          incoming().coins <= existing().coins + 5000 &&
                           incoming().totalSpent == existing().totalSpent &&
                           incoming().totalEarned == existing().totalEarned + (incoming().coins - existing().coins) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalEarned', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalEarned', 'updatedAt', 'lastTransferId', 'lastTransferSenderId']) &&
+                          validGiftRecipientWalletUpdate(userId))
                        );
       allow delete: if isValidId(userId) && isOwner(userId);
     }
@@ -444,7 +443,7 @@ service cloud.firestore {
                        incoming().senderId == request.auth.uid &&
                        request.auth.uid in incoming().participantUids &&
                        isValidTransaction(incoming()) &&
-                        validAtomicGiftTransaction(txId) &&
+                       validAtomicGiftTransaction(txId) &&
                        incoming().keys().hasAll(['senderId', 'senderName', 'recipientId', 'recipientName', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']) &&
                        incoming().keys().hasOnly(['senderId', 'senderName', 'recipientId', 'recipientName', 'roomId', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']);
       allow update, delete: if false;
@@ -520,36 +519,41 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
-      allow get: if isValidId(roomId) && isSignedIn() &&
-                    !(request.auth.uid in existing().bannedUids) &&
-                    (existing().visibility == 'PUBLIC' || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow get: if isValidId(roomId) && canAccessRoom(roomId);
       allow list: if isSignedIn() &&
+                     !(request.auth.uid in resource.data.bannedUids) &&
                      (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
       allow create: if isValidId(roomId) && isSignedIn() &&
+                       !('roomPasscodeHash' in incoming()) &&
                        incoming().ownerId == request.auth.uid &&
                        request.auth.uid in incoming().adminUids &&
                        isValidRoom(incoming()) &&
                        incoming().keys().hasAll(['ownerId', 'ownerName', 'title', 'category', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'ownerName', 'ownerAvatarUrl', 'title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'roomPasscodeHash', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['ownerId', 'ownerName', 'ownerAvatarUrl', 'title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']);
       allow update: if isValidId(roomId) && isSignedIn() && isValidRoom(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Owner full room management
                          (request.auth.uid == existing().ownerId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'roomPasscodeHash', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'updatedAt'])) ||
-                         // Assigned Room Admin moderation
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'updatedAt', 'roomPasscodeHash'])) ||
                          (request.auth.uid in existing().adminUids &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['announcement', 'bannedUids', 'participantCount', 'memberUids', 'updatedAt'])) ||
-                         // Non-banned user joining/leaving room presence count
-                         (!(request.auth.uid in existing().bannedUids) &&
-                          (existing().visibility == 'PUBLIC' || request.auth.uid in existing().memberUids) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'memberUids', 'updatedAt']))
+                         (existing().visibility == 'PUBLIC' &&
+                          !(request.auth.uid in existing().bannedUids) &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() <= existing().memberUids.size() + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'memberUids', 'updatedAt'])) ||
+                         (existing().visibility == 'PRIVATE' &&
+                          request.auth.uid in existing().memberUids &&
+                          !(request.auth.uid in existing().bannedUids) &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt']))
                        );
       allow delete: if isValidId(roomId) && isSignedIn() && existing().ownerId == request.auth.uid;
 
       match /participants/{participantId} {
-        allow get: if isValidId(roomId) && isValidId(participantId) && isSignedIn();
-        allow list: if isSignedIn() && resource.data.roomOwnerId is string;
+        allow get: if isValidId(roomId) && isValidId(participantId) && canAccessRoom(roomId);
+        allow list: if isValidId(roomId) && isRoomParticipant(roomId) && resource.data.roomOwnerId is string;
         allow create: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
                          participantId == request.auth.uid &&
                          incoming().userId == request.auth.uid &&
@@ -560,29 +564,29 @@ service cloud.firestore {
                           (incoming().role == 'HOST' && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid)) &&
                          incoming().keys().hasAll(['userId', 'username', 'publicId', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'username', 'publicId', 'avatarUrl', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']);
-        allow update: if isValidId(userId) && isSignedIn() && isValidWallet(incoming()) &&
-                        incoming().userId == existing().userId &&
-                        incoming().createdAt == existing().createdAt && (
-                          (isOwner(userId) &&
-                           incoming().coins < existing().coins &&
-                           incoming().totalEarned == existing().totalEarned &&
-                           incoming().totalSpent == existing().totalSpent + (existing().coins - incoming().coins) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalSpent', 'updatedAt', 'lastTransferId', 'lastTransferRecipientId']) &&
-                           validGiftSenderWalletUpdate(userId)) ||
-                          (request.auth.uid != userId &&
-                           incoming().coins > existing().coins &&
-                           incoming().totalSpent == existing().totalSpent &&
-                           incoming().totalEarned == existing().totalEarned + (incoming().coins - existing().coins) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalEarned', 'updatedAt', 'lastTransferId', 'lastTransferSenderId']) &&
-                           validGiftRecipientWalletUpdate(userId))
-                        );
-       allow delete: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
-                         (participantId == request.auth.uid || existing().roomOwnerId == request.auth.uid || request.auth.uid in existing().roomAdminUids);
+        allow update: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
+                         isValidRoomParticipant(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().roomOwnerId == existing().roomOwnerId &&
+                         incoming().joinedAt == existing().joinedAt && (
+                           // Host or Admin controls speaker seats, roles, and mute
+                           ((request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId ||
+                              request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.adminUids) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomAdminUids', 'updatedAt'])) ||
+                           // Self audio controls & raise hand (cannot self-promote role)
+                           (request.auth.uid == participantId &&
+                            (incoming().role == existing().role || (incoming().role == 'LISTENER' && incoming().seatIndex == -1)) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'updatedAt']))
+                         );
+        allow delete: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
+                         (participantId == request.auth.uid ||
+                           request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId ||
+                           request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.adminUids);
       }
 
       match /messages/{messageId} {
-        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn();
-        allow list: if isSignedIn() && resource.data.roomOwnerId is string;
+        allow get: if isValidId(roomId) && isValidId(messageId) && isRoomParticipant(roomId);
+        allow list: if isValidId(roomId) && isRoomParticipant(roomId) && resource.data.roomOwnerId is string;
         allow create: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
                          incoming().senderId == request.auth.uid &&
                          isValidRoomMessage(incoming()) &&
@@ -594,9 +598,7 @@ service cloud.firestore {
         allow delete: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
                          (existing().senderId == request.auth.uid || existing().roomOwnerId == request.auth.uid);
       }
-    }
-
-    match /conversations/{conversationId} {
+} {
       allow get: if isValidId(conversationId) && isSignedIn() && request.auth.uid in existing().participantUids;
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
       allow create: if isValidId(conversationId) && isSignedIn() &&
