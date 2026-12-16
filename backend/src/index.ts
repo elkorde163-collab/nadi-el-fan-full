@@ -185,7 +185,7 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       seatIndex >= 0 &&
       ["HOST", "ADMIN", "SPEAKER"].includes(participantRole);
 
-    const expireSeconds = 3600;
+    const expireSeconds = 300;
     const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
     const token = RtcTokenBuilder.buildTokenWithUid(
       appId,
