@@ -516,12 +516,19 @@ fun SettingsScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.close, tint = MaterialTheme.colorScheme.onBackground)
             }
-            Text(
-                text = strings.settings,
-                style = MaterialTheme.typography.headlineSmall,
-                color = ChampagneGold,
-                fontWeight = FontWeight.Bold
-            )
+            Column {
+                Text(
+                    text = strings.settings,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = ChampagneGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (strings.isArabic) "تحكم في اللغة والمظهر والخصوصية والأمان" else "Manage language, appearance, privacy and security",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         Column(
