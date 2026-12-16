@@ -535,7 +535,9 @@ service cloud.firestore {
                          (request.auth.uid == existing().ownerId &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'updatedAt'])) ||
                          (request.auth.uid in existing().adminUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['announcement', 'bannedUids', 'participantCount', 'updatedAt'])) ||
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() <= existing().memberUids.size() + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['announcement', 'bannedUids', 'participantCount', 'memberUids', 'updatedAt'])) ||
                          (existing().visibility == 'PUBLIC' &&
                           !(request.auth.uid in existing().bannedUids) &&
                           incoming().memberUids.hasAll(existing().memberUids) &&
