@@ -235,7 +235,7 @@ class VoiceRoomRepository(
             val isOwner = room.ownerId == uid
 
             val batch = db.batch()
-            if (room.ownerId == uid && room.passwordProtected) {
+            if (room.ownerId == uid && (room.passwordProtected || room.roomPasscodeHash.isNotBlank())) {
                 batch.update(roomRef, mapOf(
                     "passwordProtected" to false,
                     "roomPasscodeHash" to FieldValue.delete(),
@@ -544,6 +544,12 @@ class VoiceRoomRepository(
 
     suspend fun inviteUserToRoom(room: VoiceRoom, sender: UserProfile, targetUid: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != room.ownerId && uid !in room.adminUids) {
+            return Result.failure(IllegalStateException("Only the room owner or an admin can invite members"))
+        }
+        if (targetUid.isBlank() || targetUid == uid) {
+            return Result.failure(IllegalArgumentException("Invalid room invite target"))
+        }
         return try {
             db.collection("rooms").document(room.id).update(
                 mapOf(
@@ -551,19 +557,21 @@ class VoiceRoomRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            db.collection("notifications").document().set(
-                mapOf(
-                    "recipientId" to targetUid,
-                    "senderId" to uid,
-                    "senderName" to sender.username.take(40),
-                    "type" to "ROOM_INVITE",
-                    "title" to "Voice Room Invitation",
-                    "body" to "${sender.username} invited you to join '${room.title}'",
-                    "targetId" to room.id,
-                    "read" to false,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            runCatching {
+                db.collection("notifications").document().set(
+                    mapOf(
+                        "recipientId" to targetUid,
+                        "senderId" to uid,
+                        "senderName" to sender.username.take(40),
+                        "type" to "ROOM_INVITE",
+                        "title" to "Voice Room Invitation",
+                        "body" to "${sender.username} invited you to join '${room.title}'",
+                        "targetId" to room.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
