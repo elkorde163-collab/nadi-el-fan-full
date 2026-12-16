@@ -208,7 +208,7 @@ fun ProfileScreen(
                     color = SecondaryMist
                 )
             } else {
-                Icon(Icons.Filled.Person, contentDescription = null, tint = ChampagneGold, modifier = Modifier.size(42.dp))
+                Icon(Icons.Filled.PersonAdd, contentDescription = null, tint = ChampagneGold, modifier = Modifier.size(42.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (strings.isArabic) "تعذر فتح الملف الشخصي" else "Unable to open profile",
