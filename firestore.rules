@@ -1,0 +1,605 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserAccount(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.publicId is string && data.publicId.size() >= 6 && data.publicId.size() <= 16 &&
+             data.language in ['en', 'ar'] &&
+             data.darkMode is bool &&
+             data.notifyFriendRequests is bool &&
+             data.notifyMessages is bool &&
+             data.notifyRooms is bool &&
+             data.notifyGifts is bool &&
+             isOptString(data, 'email', 150) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.publicId is string && data.publicId.size() >= 6 && data.publicId.size() <= 16 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+             data.usernameLower is string && data.usernameLower.size() >= 2 && data.usernameLower.size() <= 40 &&
+             isOptString(data, 'bio', 300) &&
+             isOptString(data, 'avatarUrl', 500) &&
+             (!('age' in data) || (data.age is int && data.age >= 13 && data.age <= 120)) &&
+             data.level is int && data.level >= 1 && data.level <= 999 &&
+             data.xp is int && data.xp >= 0 &&
+             data.membershipTier in ['STANDARD', 'GOLD', 'ROYAL'] &&
+             data.followersCount is int && data.followersCount >= 0 &&
+             data.followingCount is int && data.followingCount >= 0 &&
+             data.friendsCount is int && data.friendsCount >= 0 &&
+             data.giftsReceivedCount is int && data.giftsReceivedCount >= 0 &&
+             data.achievements is list && data.achievements.size() <= 20 &&
+             (data.achievements.size() == 0 || data.achievements[0] is string) &&
+             data.online is bool &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWallet(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+             data.totalSpent is int && data.totalSpent >= 0 &&
+             data.totalEarned is int && data.totalEarned >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTransaction(data) {
+      return data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+             data.recipientId is string && isValidId(data.recipientId) &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 40 &&
+             isOptString(data, 'roomId', 128) &&
+             data.giftId is string && data.giftId.size() >= 1 && data.giftId.size() <= 40 &&
+             data.giftName is string && data.giftName.size() >= 1 && data.giftName.size() <= 40 &&
+             data.amount is int && data.amount >= 1 && data.amount <= 5000 &&
+             data.type in ['GIFT_SENT', 'STARTER_BONUS'] &&
+             data.participantUids is list && data.participantUids.size() == 2 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFriendRequest(data) {
+      return data.fromUid is string && isValidId(data.fromUid) &&
+             data.toUid is string && isValidId(data.toUid) &&
+             data.fromUid != data.toUid &&
+             data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 40 &&
+             data.fromPublicId is string && data.fromPublicId.size() >= 6 && data.fromPublicId.size() <= 16 &&
+             isOptString(data, 'fromAvatarUrl', 500) &&
+             data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 40 &&
+             data.status in ['PENDING', 'ACCEPTED', 'REJECTED'] &&
+             data.participantUids is list && data.participantUids.size() == 2 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendship(data) {
+      return data.userIds is list && data.userIds.size() == 2 &&
+             data.user1Name is string && data.user1Name.size() >= 1 && data.user1Name.size() <= 40 &&
+             isOptString(data, 'user1PublicId', 16) &&
+             isOptString(data, 'user1AvatarUrl', 500) &&
+             data.user2Name is string && data.user2Name.size() >= 1 && data.user2Name.size() <= 40 &&
+             isOptString(data, 'user2PublicId', 16) &&
+             isOptString(data, 'user2AvatarUrl', 500) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFollower(data) {
+      return data.followerId is string && isValidId(data.followerId) &&
+             data.targetId is string && isValidId(data.targetId) &&
+             data.followerId != data.targetId &&
+             data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 40 &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 40 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidBlockedUser(data) {
+      return data.blockerId is string && isValidId(data.blockerId) &&
+             data.blockedId is string && isValidId(data.blockedId) &&
+             data.blockerId != data.blockedId &&
+             data.blockedName is string && data.blockedName.size() >= 1 && data.blockedName.size() <= 40 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidReport(data) {
+      return data.reporterId is string && isValidId(data.reporterId) &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.targetType in ['USER', 'ROOM', 'MESSAGE'] &&
+             data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 80 &&
+             isOptString(data, 'details', 500) &&
+             data.status == 'OPEN' &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidRoom(data) {
+      return data.ownerId is string && isValidId(data.ownerId) &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 40 &&
+             isOptString(data, 'ownerAvatarUrl', 500) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 60 &&
+             data.category in ['Music', 'Culture', 'Fun', 'Talk', 'Poetry'] &&
+             isOptString(data, 'coverUrl', 500) &&
+             isOptString(data, 'announcement', 240) &&
+             data.visibility in ['PUBLIC', 'PRIVATE'] &&
+             data.passwordProtected is bool &&
+             isOptString(data, 'roomPasscodeHash', 128) &&
+             data.seatCount is int && data.seatCount >= 4 && data.seatCount <= 12 &&
+             data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 500 &&
+             data.active is bool &&
+             data.memberUids is list && data.memberUids.size() <= 100 &&
+             data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 20 &&
+             data.bannedUids is list && data.bannedUids.size() <= 100 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomParticipant(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+             data.publicId is string && data.publicId.size() >= 6 && data.publicId.size() <= 16 &&
+             isOptString(data, 'avatarUrl', 500) &&
+             data.role in ['HOST', 'ADMIN', 'SPEAKER', 'LISTENER'] &&
+             data.seatIndex is int && data.seatIndex >= -1 && data.seatIndex <= 11 &&
+             data.muted is bool &&
+             data.speaking is bool &&
+             data.handRaised is bool &&
+             data.roomOwnerId is string && isValidId(data.roomOwnerId) &&
+             data.roomAdminUids is list && data.roomAdminUids.size() <= 20 &&
+             isValidTimestamp(data.joinedAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomMessage(data) {
+      return data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+             isOptString(data, 'senderAvatarUrl', 500) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             data.type in ['CHAT', 'GIFT', 'ANNOUNCEMENT'] &&
+             data.roomOwnerId is string && isValidId(data.roomOwnerId) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidConversation(data) {
+      return data.participantUids is list && data.participantUids.size() == 2 &&
+             data.user1Id is string && isValidId(data.user1Id) &&
+             data.user1Name is string && data.user1Name.size() >= 1 && data.user1Name.size() <= 40 &&
+             isOptString(data, 'user1AvatarUrl', 500) &&
+             data.user2Id is string && isValidId(data.user2Id) &&
+             data.user2Name is string && data.user2Name.size() >= 1 && data.user2Name.size() <= 40 &&
+             isOptString(data, 'user2AvatarUrl', 500) &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+             data.lastMessageType in ['TEXT', 'IMAGE', 'VOICE', 'FILE'] &&
+             data.lastSenderId is string && isValidId(data.lastSenderId) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDirectMessage(data) {
+      return data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+             data.text is string && data.text.size() <= 2000 &&
+             data.type in ['TEXT', 'IMAGE', 'VOICE', 'FILE'] &&
+             isOptString(data, 'mediaUrl', 500) &&
+             data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 300 &&
+             data.participantUids is list && data.participantUids.size() == 2 &&
+             data.readBy is list && data.readBy.size() <= 2 &&
+             data.deleted is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidChatGroup(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             isOptString(data, 'description', 200) &&
+             isOptString(data, 'avatarUrl', 500) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.adminUids is list && data.adminUids.size() >= 1 && data.adminUids.size() <= 20 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+             data.lastSenderName is string && data.lastSenderName.size() <= 40 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGroupMessage(data) {
+      return data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+             isOptString(data, 'senderAvatarUrl', 500) &&
+             data.text is string && data.text.size() <= 2000 &&
+             data.type in ['TEXT', 'IMAGE', 'VOICE', 'FILE'] &&
+             isOptString(data, 'mediaUrl', 500) &&
+             data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 300 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.recipientId is string && isValidId(data.recipientId) &&
+             data.senderId is string && isValidId(data.senderId) &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40 &&
+             data.type in ['FRIEND_REQUEST', 'REQUEST_ACCEPTED', 'MESSAGE', 'ROOM_INVITE', 'GIFT', 'ADMIN'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 240 &&
+             isOptString(data, 'targetId', 128) &&
+             data.read is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'publicId', 'language', 'darkMode', 'notifyFriendRequests', 'notifyMessages', 'notifyRooms', 'notifyGifts', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'publicId', 'language', 'darkMode', 'notifyFriendRequests', 'notifyMessages', 'notifyRooms', 'notifyGifts', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(userId) && isOwner(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().publicId == existing().publicId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'language', 'darkMode', 'notifyFriendRequests', 'notifyMessages', 'notifyRooms', 'notifyGifts', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /profiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (
+                    request.auth.uid == userId ||
+                    existing().visibility == 'PUBLIC' ||
+                    exists(/databases/$(database)/documents/friendships/$(request.auth.uid < userId ? request.auth.uid + '_' + userId : userId + '_' + request.auth.uid))
+                 );
+      allow list: if isSignedIn() &&
+                     request.query.limit != null &&
+                     request.query.limit <= 5 &&
+                     (resource.data.visibility == 'PUBLIC' || resource.data.userId == request.auth.uid);
+      allow create: if isValidId(userId) && isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().level == 1 &&
+                       incoming().xp == 0 &&
+                       incoming().membershipTier == 'STANDARD' &&
+                       incoming().followersCount == 0 &&
+                       incoming().followingCount == 0 &&
+                       incoming().friendsCount == 0 &&
+                       incoming().giftsReceivedCount == 0 &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'publicId', 'username', 'usernameLower', 'level', 'xp', 'membershipTier', 'followersCount', 'followingCount', 'friendsCount', 'giftsReceivedCount', 'achievements', 'online', 'visibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'publicId', 'username', 'usernameLower', 'bio', 'avatarUrl', 'age', 'level', 'xp', 'membershipTier', 'followersCount', 'followingCount', 'friendsCount', 'giftsReceivedCount', 'achievements', 'online', 'visibility', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().publicId == existing().publicId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Owner profile edit (cannot forge level/xp/membershipTier/counters directly)
+                         (isOwner(userId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['username', 'usernameLower', 'bio', 'avatarUrl', 'age', 'online', 'visibility', 'achievements', 'updatedAt'])) ||
+                         // Social counter sync when following/unfollowing or friending/unfriending
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']) &&
+                          (incoming().followersCount == existing().followersCount + 1 || incoming().followersCount == existing().followersCount - 1)) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['friendsCount', 'updatedAt']) &&
+                          (incoming().friendsCount == existing().friendsCount + 1 || incoming().friendsCount == existing().friendsCount - 1)) ||
+                         (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt']) &&
+                          (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1)) ||
+                         // Gift receipt XP/gift counter sync
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'xp', 'level', 'membershipTier', 'updatedAt']) &&
+                          incoming().giftsReceivedCount == existing().giftsReceivedCount + 1 &&
+                          incoming().xp >= existing().xp && incoming().xp <= existing().xp + 5000)
+                       );
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().coins == 12500 &&
+                       incoming().totalSpent == 0 &&
+                       incoming().totalEarned == 0 &&
+                       isValidWallet(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'coins', 'totalSpent', 'totalEarned', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'coins', 'totalSpent', 'totalEarned', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(userId) && isSignedIn() && isValidWallet(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Sender spending coins on a gift (cannot inflate own balance)
+                         (isOwner(userId) &&
+                          incoming().coins < existing().coins &&
+                          incoming().totalEarned == existing().totalEarned &&
+                          incoming().totalSpent == existing().totalSpent + (existing().coins - incoming().coins) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalSpent', 'updatedAt'])) ||
+                         // Recipient receiving gift coins
+                         (request.auth.uid != userId &&
+                          incoming().coins > existing().coins &&
+                          incoming().coins <= existing().coins + 5000 &&
+                          incoming().totalSpent == existing().totalSpent &&
+                          incoming().totalEarned == existing().totalEarned + (incoming().coins - existing().coins) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'totalEarned', 'updatedAt']))
+                       );
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(txId) && isSignedIn() &&
+                       incoming().senderId == request.auth.uid &&
+                       request.auth.uid in incoming().participantUids &&
+                       isValidTransaction(incoming()) &&
+                       incoming().keys().hasAll(['senderId', 'senderName', 'recipientId', 'recipientName', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']) &&
+                       incoming().keys().hasOnly(['senderId', 'senderName', 'recipientId', 'recipientName', 'roomId', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /friend_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(requestId) && isSignedIn() &&
+                       incoming().fromUid == request.auth.uid &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().status == 'PENDING' &&
+                       isValidFriendRequest(incoming()) &&
+                       incoming().keys().hasAll(['fromUid', 'toUid', 'fromName', 'fromPublicId', 'toName', 'status', 'participantUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromPublicId', 'fromAvatarUrl', 'toName', 'status', 'participantUids', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(requestId) && isSignedIn() &&
+                       isValidFriendRequest(incoming()) &&
+                       existing().status == 'PENDING' &&
+                       request.auth.uid == existing().toUid &&
+                       incoming().status in ['ACCEPTED', 'REJECTED'] &&
+                       incoming().fromUid == existing().fromUid &&
+                       incoming().toUid == existing().toUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isSignedIn() && request.auth.uid in existing().participantUids;
+    }
+
+    match /friendships/{friendshipId} {
+      allow get: if isValidId(friendshipId) && isSignedIn() && request.auth.uid in existing().userIds;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.userIds;
+      allow create: if isValidId(friendshipId) && isSignedIn() &&
+                       request.auth.uid in incoming().userIds &&
+                       isValidFriendship(incoming()) &&
+                       incoming().keys().hasAll(['userIds', 'user1Name', 'user2Name', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userIds', 'user1Name', 'user1PublicId', 'user1AvatarUrl', 'user2Name', 'user2PublicId', 'user2AvatarUrl', 'createdAt']);
+      allow update: if false;
+      allow delete: if isValidId(friendshipId) && isSignedIn() && request.auth.uid in existing().userIds;
+    }
+
+    match /followers/{followId} {
+      allow get: if isValidId(followId) && isSignedIn() && (existing().followerId == request.auth.uid || existing().targetId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.followerId == request.auth.uid || resource.data.targetId == request.auth.uid);
+      allow create: if isValidId(followId) && isSignedIn() &&
+                       incoming().followerId == request.auth.uid &&
+                       isValidFollower(incoming()) &&
+                       incoming().keys().hasAll(['followerId', 'targetId', 'followerName', 'targetName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['followerId', 'targetId', 'followerName', 'targetName', 'createdAt']);
+      allow update: if false;
+      allow delete: if isValidId(followId) && isSignedIn() && existing().followerId == request.auth.uid;
+    }
+
+    match /blocked_users/{blockId} {
+      allow get: if isValidId(blockId) && isSignedIn() && (existing().blockerId == request.auth.uid || existing().blockedId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.blockerId == request.auth.uid || resource.data.blockedId == request.auth.uid);
+      allow create: if isValidId(blockId) && isSignedIn() &&
+                       incoming().blockerId == request.auth.uid &&
+                       isValidBlockedUser(incoming()) &&
+                       incoming().keys().hasAll(['blockerId', 'blockedId', 'blockedName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['blockerId', 'blockedId', 'blockedName', 'createdAt']);
+      allow update: if false;
+      allow delete: if isValidId(blockId) && isSignedIn() && existing().blockerId == request.auth.uid;
+    }
+
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && existing().reporterId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.reporterId == request.auth.uid;
+      allow create: if isValidId(reportId) && isSignedIn() &&
+                       incoming().reporterId == request.auth.uid &&
+                       isValidReport(incoming()) &&
+                       incoming().keys().hasAll(['reporterId', 'targetId', 'targetType', 'reason', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'targetId', 'targetType', 'reason', 'details', 'status', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn() &&
+                    !(request.auth.uid in existing().bannedUids) &&
+                    (existing().visibility == 'PUBLIC' || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() &&
+                     (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
+      allow create: if isValidId(roomId) && isSignedIn() &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().adminUids &&
+                       isValidRoom(incoming()) &&
+                       incoming().keys().hasAll(['ownerId', 'ownerName', 'title', 'category', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'ownerName', 'ownerAvatarUrl', 'title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'roomPasscodeHash', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(roomId) && isSignedIn() && isValidRoom(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Owner full room management
+                         (request.auth.uid == existing().ownerId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'roomPasscodeHash', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'updatedAt'])) ||
+                         // Assigned Room Admin moderation
+                         (request.auth.uid in existing().adminUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['announcement', 'bannedUids', 'participantCount', 'memberUids', 'updatedAt'])) ||
+                         // Non-banned user joining/leaving room presence count
+                         (!(request.auth.uid in existing().bannedUids) &&
+                          (existing().visibility == 'PUBLIC' || request.auth.uid in existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'memberUids', 'updatedAt']))
+                       );
+      allow delete: if isValidId(roomId) && isSignedIn() && existing().ownerId == request.auth.uid;
+
+      match /participants/{participantId} {
+        allow get: if isValidId(roomId) && isValidId(participantId) && isSignedIn();
+        allow list: if isSignedIn() && resource.data.roomOwnerId is string;
+        allow create: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
+                         participantId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         isValidRoomParticipant(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         !(request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUids) &&
+                         (incoming().role == 'LISTENER' ||
+                          (incoming().role == 'HOST' && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid)) &&
+                         incoming().keys().hasAll(['userId', 'username', 'publicId', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'username', 'publicId', 'avatarUrl', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']);
+        allow update: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
+                         isValidRoomParticipant(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().roomOwnerId == existing().roomOwnerId &&
+                         incoming().joinedAt == existing().joinedAt && (
+                           // Host or Admin controls speaker seats, roles, and mute
+                           ((request.auth.uid == existing().roomOwnerId || request.auth.uid in existing().roomAdminUids) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomAdminUids', 'updatedAt'])) ||
+                           // Self audio controls & raise hand (cannot self-promote role)
+                           (request.auth.uid == participantId &&
+                            (incoming().role == existing().role || (incoming().role == 'LISTENER' && incoming().seatIndex == -1)) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'updatedAt']))
+                         );
+        allow delete: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
+                         (participantId == request.auth.uid || existing().roomOwnerId == request.auth.uid || request.auth.uid in existing().roomAdminUids);
+      }
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn();
+        allow list: if isSignedIn() && resource.data.roomOwnerId is string;
+        allow create: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+                         incoming().senderId == request.auth.uid &&
+                         isValidRoomMessage(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         !(request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUids) &&
+                         incoming().keys().hasAll(['senderId', 'senderName', 'text', 'type', 'roomOwnerId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatarUrl', 'text', 'type', 'roomOwnerId', 'createdAt']);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
+                         (existing().senderId == request.auth.uid || existing().roomOwnerId == request.auth.uid);
+      }
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isSignedIn() && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+      allow create: if isValidId(conversationId) && isSignedIn() &&
+                       request.auth.uid in incoming().participantUids &&
+                       isValidConversation(incoming()) &&
+                       incoming().keys().hasAll(['participantUids', 'user1Id', 'user1Name', 'user2Id', 'user2Name', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantUids', 'user1Id', 'user1Name', 'user1AvatarUrl', 'user2Id', 'user2Name', 'user2AvatarUrl', 'lastMessageText', 'lastMessageType', 'lastSenderId', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(conversationId) && isSignedIn() &&
+                       request.auth.uid in existing().participantUids &&
+                       isValidConversation(incoming()) &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastSenderId', 'updatedAt']);
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() && request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.participantUids;
+        allow create: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         isValidDirectMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         incoming().keys().hasAll(['senderId', 'senderName', 'text', 'type', 'audioDurationSec', 'participantUids', 'readBy', 'deleted', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'senderName', 'text', 'type', 'mediaUrl', 'audioDurationSec', 'participantUids', 'readBy', 'deleted', 'createdAt']);
+        allow update: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() &&
+                         request.auth.uid in existing().participantUids &&
+                         isValidDirectMessage(incoming()) &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().createdAt == existing().createdAt && (
+                           (request.auth.uid == existing().senderId && incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'text'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['readBy'])
+                         );
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() && existing().senderId == request.auth.uid;
+      }
+    }
+
+    match /groups/{groupId} {
+      allow get: if isValidId(groupId) && isSignedIn() && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isValidId(groupId) && isSignedIn() &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().adminUids &&
+                       request.auth.uid in incoming().memberUids &&
+                       isValidChatGroup(incoming()) &&
+                       incoming().keys().hasAll(['name', 'ownerId', 'adminUids', 'memberUids', 'lastMessageText', 'lastSenderName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'description', 'avatarUrl', 'ownerId', 'adminUids', 'memberUids', 'lastMessageText', 'lastSenderName', 'createdAt', 'updatedAt']);
+      allow update: if isValidId(groupId) && isSignedIn() && isValidChatGroup(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         (request.auth.uid in existing().adminUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'avatarUrl', 'adminUids', 'memberUids', 'lastMessageText', 'lastSenderName', 'updatedAt'])) ||
+                         (request.auth.uid in existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderName', 'updatedAt']))
+                       );
+      allow delete: if isValidId(groupId) && isSignedIn() && existing().ownerId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId) && isValidId(messageId) && isSignedIn() && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow create: if isValidId(groupId) && isValidId(messageId) && isSignedIn() &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         isValidGroupMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/groups/$(groupId)) &&
+                         incoming().keys().hasAll(['senderId', 'senderName', 'text', 'type', 'audioDurationSec', 'memberUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatarUrl', 'text', 'type', 'mediaUrl', 'audioDurationSec', 'memberUids', 'createdAt']);
+        allow update: if false;
+        allow delete: if isValidId(groupId) && isValidId(messageId) && isSignedIn() && existing().senderId == request.auth.uid;
+      }
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && existing().recipientId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+      allow create: if isValidId(notificationId) && isSignedIn() &&
+                       incoming().senderId == request.auth.uid &&
+                       isValidNotification(incoming()) &&
+                       incoming().keys().hasAll(['recipientId', 'senderId', 'senderName', 'type', 'title', 'body', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['recipientId', 'senderId', 'senderName', 'type', 'title', 'body', 'targetId', 'read', 'createdAt']);
+      allow update: if isValidId(notificationId) && isSignedIn() &&
+                       existing().recipientId == request.auth.uid &&
+                       isValidNotification(incoming()) &&
+                       incoming().recipientId == existing().recipientId &&
+                       incoming().senderId == existing().senderId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isSignedIn() && existing().recipientId == request.auth.uid;
+    }
+  }
+}

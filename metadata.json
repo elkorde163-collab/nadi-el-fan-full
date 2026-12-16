@@ -1,0 +1,6 @@
+{
+  "name": "NADI EL FAN",
+  "description": "Luxury Arabic and English social voice platform with real-time voice rooms, private and group chat, friends network, animated gifts, and virtual wallet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

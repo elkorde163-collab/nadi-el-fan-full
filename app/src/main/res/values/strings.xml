@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">NADI EL FAN</string>
+    <string name="brand_arabic">نادي الفن</string>
+    <string name="brand_tagline">Connect • Share • Enjoy</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_rooms">Rooms</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_friends">Friends</string>
+    <string name="nav_profile">Profile</string>
+</resources>

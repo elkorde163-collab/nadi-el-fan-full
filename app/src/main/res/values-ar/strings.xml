@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">نادي الفن</string>
+    <string name="brand_arabic">NADI EL FAN</string>
+    <string name="brand_tagline">تواصل • شارك • استمتع</string>
+    <string name="sign_in_google">تسجيل الدخول عبر جوجل</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_rooms">الغرف</string>
+    <string name="nav_messages">الرسائل</string>
+    <string name="nav_friends">الأصدقاء</string>
+    <string name="nav_profile">حسابي</string>
+</resources>
