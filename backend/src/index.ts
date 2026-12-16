@@ -10,10 +10,8 @@ admin.initializeApp({
   credential: admin.credential.applicationDefault(),
 });
 
-const databaseId =
-  process.env.FIRESTORE_DATABASE_ID ||
-  "ai-studio-android-nadielfa-c3248476-24be-486c-b534-6fdf48efe20b";
-const db = getFirestore(databaseId);
+// The Android app uses Firebase's default Firestore database.
+const db = getFirestore();
 
 const app = express();
 app.use(helmet());
@@ -52,56 +50,69 @@ app.get("/health", (_req, res) => {
  * Generates an Agora RTC token for a verified voice room participant.
  */
 app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res) => {
-  const channel = String(req.query.channel || "").trim();
-  const uidNum = Number(req.query.uid || 0);
-  const roleParam = String(req.query.role || "audience").toLowerCase();
+  try {
+    const uid = req.uid!;
+    const channel = String(req.query.channel || "").trim();
+    const uidNum = Number(req.query.uid ?? 0);
 
-  if (!channel) {
-    res.status(400).json({ error: "Missing channel parameter" });
-    return;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(channel)) {
+      res.status(400).json({ error: "Invalid channel name" });
+      return;
+    }
+    if (!Number.isInteger(uidNum) || uidNum < 0 || uidNum > 0xffffffff) {
+      res.status(400).json({ error: "Invalid Agora UID" });
+      return;
+    }
+
+    const appId = process.env.AGORA_APP_ID || "";
+    const appCertificate = process.env.AGORA_APP_CERTIFICATE || "";
+    if (!/^[A-Fa-f0-9]{32}$/.test(appId) || !appCertificate || appCertificate.startsWith("YOUR_")) {
+      res.status(503).json({ error: "Agora credentials are not configured on the server" });
+      return;
+    }
+
+    const roomRef = db.collection("rooms").doc(channel);
+    const [roomSnap, participantSnap] = await Promise.all([
+      roomRef.get(),
+      roomRef.collection("participants").doc(uid).get(),
+    ]);
+    if (!roomSnap.exists) {
+      res.status(404).json({ error: "Voice room not found" });
+      return;
+    }
+    if (!participantSnap.exists) {
+      res.status(403).json({ error: "Join the room before requesting an audio token" });
+      return;
+    }
+
+    const roomData = roomSnap.data() || {};
+    const participant = participantSnap.data() || {};
+    if (roomData.active === false) {
+      res.status(403).json({ error: "This voice room is closed" });
+      return;
+    }
+    const bannedUids: string[] = Array.isArray(roomData.bannedUids) ? roomData.bannedUids : [];
+    if (bannedUids.includes(uid)) {
+      res.status(403).json({ error: "You are banned from this voice room" });
+      return;
+    }
+
+    // Firestore is authoritative; never trust a client-supplied role.
+    const participantRole = String(participant.role || "").toUpperCase();
+    const canPublish = roomData.ownerId === uid ||
+      ["HOST", "ADMIN", "SPEAKER"].includes(participantRole);
+    const role = canPublish ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
+    const expireSeconds = 3600;
+    const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
+    const token = RtcTokenBuilder.buildTokenWithUid(
+      appId, appCertificate, channel, uidNum, role, expireSeconds, privilegeExpiredTs
+    );
+    res.set("Cache-Control", "no-store");
+    res.json({ token, channel, uid: uidNum, expiresIn: expireSeconds });
+  } catch (err: unknown) {
+    console.error("Agora token generation failed", err);
+    res.status(500).json({ error: "Unable to generate Agora token" });
   }
-
-  const appId = process.env.AGORA_APP_ID || "";
-  const appCertificate = process.env.AGORA_APP_CERTIFICATE || "";
-  if (!appId || !appCertificate || appId.startsWith("YOUR_")) {
-    res.status(503).json({ error: "Agora credentials are not configured on the server" });
-    return;
-  }
-
-  let roomSnap = await db.collection("rooms").doc(channel).get();
-  if (!roomSnap.exists) {
-    roomSnap = await db.collection("voice_rooms").doc(channel).get();
-  }
-  if (!roomSnap.exists) {
-    res.status(404).json({ error: "Voice room not found" });
-    return;
-  }
-
-  const roomData = roomSnap.data() || {};
-  const bannedUids: string[] = Array.isArray(roomData.bannedUids) ? roomData.bannedUids : [];
-  if (req.uid && bannedUids.includes(req.uid)) {
-    res.status(403).json({ error: "You are banned from this voice room" });
-    return;
-  }
-
-  const role =
-    roleParam === "broadcaster" || roomData.ownerId === req.uid
-      ? RtcRole.PUBLISHER
-      : RtcRole.SUBSCRIBER;
-  const expireSeconds = 3600;
-  const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
-
-  const token = RtcTokenBuilder.buildTokenWithUid(
-    appId,
-    appCertificate,
-    channel,
-    Number.isFinite(uidNum) ? uidNum : 0,
-    role,
-    expireSeconds,
-    privilegeExpiredTs
-  );
-
-  res.json({ token, channel, expiresIn: expireSeconds });
 });
 
 const searchRateLimitMap = new Map<string, { count: number; resetAt: number }>();
