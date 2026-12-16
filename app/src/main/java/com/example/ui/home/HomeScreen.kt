@@ -69,6 +69,7 @@ import com.example.ui.theme.ElevatedAubergine
 import com.example.ui.theme.LiveCrimson
 import com.example.ui.theme.MidnightViolet
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.OnlineEmerald
 import com.example.ui.theme.PlatinumSilver
 import com.example.ui.theme.PrimaryIvory
 import com.example.ui.theme.PrimaryViolet
@@ -299,7 +300,7 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp),
+                            .height(224.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(color = ChampagneGold)
@@ -322,7 +323,7 @@ fun HomeScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(210.dp)
+                                    .height(248.dp)
                             )
                             Box(
                                 modifier = Modifier
@@ -342,7 +343,7 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(210.dp)
-                                    .padding(18.dp),
+                                    .padding(20.dp),
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
@@ -379,7 +380,11 @@ fun HomeScreen(
                                         shape = RoundedCornerShape(50)
                                     ) {
                                         Text(
-                                            text = featuredRoom.category,
+                                            text = if (featuredRoom.passwordProtected) {
+                                                if (strings.isArabic) "خاصة • ${featuredRoom.category}" else "PRIVATE • ${featuredRoom.category}"
+                                            } else {
+                                                featuredRoom.category
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = ChampagneGold,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -427,15 +432,26 @@ fun HomeScreen(
                                         }
                                     }
                                     Surface(
-                                        shape = CircleShape,
+                                        shape = RoundedCornerShape(14.dp),
                                         color = PrimaryViolet,
-                                        modifier = Modifier.size(48.dp)
+                                        border = BorderStroke(1.dp, SoftOrchid.copy(alpha = 0.55f))
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (strings.isArabic) "دخول" else "ENTER",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = PrimaryIvory,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                contentDescription = "Join Room",
-                                                tint = PrimaryIvory
+                                                contentDescription = null,
+                                                tint = PrimaryIvory,
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
@@ -486,53 +502,88 @@ fun HomeScreen(
                             onClick = { onOpenRoom(room) },
                             elevated = true,
                             modifier = Modifier
-                                .width(166.dp)
+                                .width(198.dp)
                                 .testTag("home_room_card_${room.id}"),
                             contentPadding = PaddingValues(14.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = LiveCrimson.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(1.dp, LiveCrimson.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = if (strings.isArabic) "مباشر" else "LIVE",
+                                        color = LiveCrimson,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                if (room.passwordProtected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = if (strings.isArabic) "غرفة محمية" else "Password protected",
+                                        tint = ChampagneGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(OnlineEmerald)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 NadiAvatar(
                                     name = room.ownerName,
                                     avatarUrl = room.ownerAvatarUrl,
-                                    size = 62.dp,
+                                    size = 68.dp,
                                     goldRing = true
                                 )
-                                if (room.passwordProtected) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = ObsidianBg,
-                                        border = BorderStroke(1.dp, VelvetBorder),
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .size(24.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Lock,
-                                                contentDescription = "Protected",
-                                                tint = ChampagneGold,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                        }
-                                    }
-                                }
                             }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                             Text(
                                 text = room.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${room.participantCount} ${strings.listeners} • ${room.category}",
+                                text = "${strings.host}: ${room.ownerName}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${room.participantCount} ${strings.listeners}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = room.category,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SoftOrchid,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
