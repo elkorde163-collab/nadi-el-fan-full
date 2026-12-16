@@ -317,6 +317,24 @@ test("Voice rooms enforce host/admin roles, speaker promotion, and bans", async 
     })
   );
 
+  // A participant cannot forge the cached admin list to gain moderation rights.
+  await assertFails(
+    bob.collection("rooms").doc("room_1").collection("participants").doc(BOB_UID).set({
+      userId: BOB_UID,
+      username: "Bob",
+      publicId: "NF100002",
+      role: "LISTENER",
+      seatIndex: -1,
+      muted: true,
+      speaking: false,
+      handRaised: false,
+      roomOwnerId: ALICE_UID,
+      roomAdminUids: [BOB_UID],
+      joinedAt: ts,
+      updatedAt: ts,
+    })
+  );
+
   // Bob joins as LISTENER and raises hand
   await assertSucceeds(
     bob.collection("rooms").doc("room_1").collection("participants").doc(BOB_UID).set({
