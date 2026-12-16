@@ -1,7 +1,7 @@
 {
   "name": "nadi-el-fan-backend",
   "version": "1.0.0",
-  "description": "NADI EL FAN (نادي الفن) Node.js & TypeScript backend for Agora RTC tokens, Firebase Admin verification, and server-authoritative wallet/moderation operations.",
+  "description": "NADI EL FAN backend for Firebase REST-authenticated Agora RTC tokens and profile search.",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -13,7 +13,6 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "firebase-admin": "^13.0.2",
     "helmet": "^8.0.0"
   },
   "devDependencies": {
