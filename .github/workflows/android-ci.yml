@@ -2,7 +2,7 @@ name: Android Build Check
 
 on:
   push:
-    branches: [main]
+    branches: [main, firebase-rest-no-admin]
   pull_request:
     branches: [main]
 
@@ -34,14 +34,14 @@ jobs:
 
       - name: Generate local debug signing keystore
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
+          keytool -genkeypair -v \\
+            -keystore debug.keystore \\
+            -storepass android \\
+            -alias androiddebugkey \\
+            -keypass android \\
+            -keyalg RSA \\
+            -keysize 2048 \\
+            -validity 10000 \\
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Run Android unit tests
@@ -49,3 +49,11 @@ jobs:
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nadi-el-fan-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
