@@ -214,7 +214,7 @@ service cloud.firestore {
       let roomPath = /databases/$(database)/documents/rooms/$(roomId);
       let roomData = get(roomPath).data;
       return isSignedIn() && exists(roomPath) &&
-             !(request.auth.uid in roomData.bannedUids) &&
+             (!('bannedUids' in roomData) || !(request.auth.uid in roomData.bannedUids)) &&
              (roomData.visibility == 'PUBLIC' ||
               roomData.ownerId == request.auth.uid ||
               request.auth.uid in roomData.memberUids);
@@ -521,7 +521,7 @@ service cloud.firestore {
     match /rooms/{roomId} {
       allow get: if isValidId(roomId) && canAccessRoom(roomId);
       allow list: if isSignedIn() &&
-                     !(request.auth.uid in resource.data.bannedUids) &&
+                     (!('bannedUids' in resource.data) || !(request.auth.uid in resource.data.bannedUids)) &&
                      (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
       allow create: if isValidId(roomId) && isSignedIn() &&
                        incoming().ownerId == request.auth.uid &&
