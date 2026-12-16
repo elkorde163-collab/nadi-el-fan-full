@@ -5,15 +5,30 @@ import helmet from "helmet";
 import { RtcTokenBuilder, RtcRole } from "agora-token";
 
 const app = express();
+app.disable("x-powered-by");
 app.use(helmet());
-app.use(cors());
 app.use(express.json({ limit: "32kb" }));
 
-const projectId = process.env.FIREBASE_PROJECT_ID || "";
-const webApiKey = process.env.FIREBASE_WEB_API_KEY || "";
-const firestoreBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
+// Native Android clients do not need CORS. Add only trusted web origins if a web
+// client is introduced; never reflect arbitrary Origin headers.
+const allowedOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+if (allowedOrigins.length > 0) {
+  app.use(cors({ origin: allowedOrigins, methods: ["GET", "POST"], allowedHeaders: ["Authorization", "Content-Type"] }));
+}
 
-interface AuthedRequest extends Request { uid?: string; idToken?: string; }
+const projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
+const webApiKey = (process.env.FIREBASE_WEB_API_KEY || "").trim();
+const firestoreBase = projectId
+  ? `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`
+  : "";
+
+interface AuthedRequest extends Request {
+  uid?: string;
+  idToken?: string;
+}
 
 function firestoreValue(value: any): any {
   if (!value || typeof value !== "object") return value;
@@ -27,32 +42,37 @@ function firestoreValue(value: any): any {
   if ("mapValue" in value) return firestoreFields(value.mapValue.fields || {});
   return undefined;
 }
+
 function firestoreFields(fields: Record<string, any>): Record<string, any> {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
 }
+
 function documentData(doc: any): Record<string, any> {
   return firestoreFields(doc?.fields || {});
 }
 
-async function firebaseFetch(path: string, idToken: string, init: RequestInit = {}): Promise<any> {
+async function firebaseFetch(path: string, idToken: string): Promise<any> {
   const response = await fetch(`${firestoreBase}/${path}`, {
-    ...init,
     headers: {
       Authorization: `Bearer ${idToken}`,
       "Content-Type": "application/json",
-      ...(init.headers || {}),
     },
+    signal: AbortSignal.timeout(10_000),
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(body?.error?.message || `Firestore request failed (${response.status})`);
-    (error as any).status = response.status;
+    (error as Error & { status?: number }).status = response.status;
     throw error;
   }
   return body;
 }
 
-async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+async function requireFirebaseAuth(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const header = req.headers.authorization || "";
   const idToken = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   if (!idToken) {
@@ -63,13 +83,17 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
     res.status(503).json({ error: "Firebase REST authentication is not configured" });
     return;
   }
+
   try {
-    // Identity Toolkit validates the Firebase ID token and returns its verified UID.
-    const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken }),
-    });
+    const response = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+        signal: AbortSignal.timeout(10_000),
+      }
+    );
     const payload = await response.json().catch(() => ({}));
     const user = payload?.users?.[0];
     if (!response.ok || !user?.localId || user.disabled === true) {
@@ -86,28 +110,38 @@ async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: Next
 }
 
 app.get("/health", (_req, res) => {
-  res.json({ status: "ok", service: "nadi-el-fan-backend", auth: "firebase-rest" });
+  res.set("Cache-Control", "no-store");
+  res.json({
+    status: "ok",
+    service: "nadi-el-fan-backend",
+    firebaseConfigured: Boolean(projectId && webApiKey),
+    agoraConfigured: Boolean(process.env.AGORA_APP_ID && process.env.AGORA_APP_CERTIFICATE),
+  });
 });
 
+/**
+ * The Android client joins Agora with UID 0. The server fixes that UID rather
+ * than accepting a caller-selected Agora identity.
+ */
 app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res) => {
   try {
     const uid = req.uid!;
     const idToken = req.idToken!;
     const channel = String(req.query.channel || "").trim();
-    const uidNum = Number(req.query.uid ?? 0);
 
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(channel)) {
       res.status(400).json({ error: "Invalid channel name" });
       return;
     }
-    if (!Number.isInteger(uidNum) || uidNum < 0 || uidNum > 0xffffffff) {
-      res.status(400).json({ error: "Invalid Agora UID" });
+    // Keep the Agora identity in sync with VoiceAudioEngine.joinChannel(..., 0, ...).
+    if (req.query.uid !== undefined && String(req.query.uid) !== "0") {
+      res.status(400).json({ error: "Agora UID must be 0 for this application" });
       return;
     }
 
-    const appId = process.env.AGORA_APP_ID || "";
-    const appCertificate = process.env.AGORA_APP_CERTIFICATE || "";
-    if (!/^[A-Fa-f0-9]{32}$/.test(appId) || !appCertificate || appCertificate.startsWith("YOUR_")) {
+    const appId = (process.env.AGORA_APP_ID || "").trim();
+    const appCertificate = (process.env.AGORA_APP_CERTIFICATE || "").trim();
+    if (!/^[A-Fa-f0-9]{32}$/.test(appId) || !/^[A-Fa-f0-9]{32}$/.test(appCertificate)) {
       res.status(503).json({ error: "Agora credentials are not configured on the server" });
       return;
     }
@@ -116,8 +150,6 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       firebaseFetch(`rooms/${encodeURIComponent(channel)}`, idToken),
       firebaseFetch(`rooms/${encodeURIComponent(channel)}/participants/${encodeURIComponent(uid)}`, idToken),
     ]);
-    const room = documentData(roomDoc);
-    const participant = documentData(participantDoc);
 
     if (!roomDoc.name) {
       res.status(404).json({ error: "Voice room not found" });
@@ -127,7 +159,15 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       res.status(403).json({ error: "Join the room before requesting an audio token" });
       return;
     }
-    if (room.active === false) {
+
+    const room = documentData(roomDoc);
+    const participant = documentData(participantDoc);
+
+    if (participant.userId !== uid || participant.roomOwnerId !== room.ownerId) {
+      res.status(403).json({ error: "Room participant identity does not match the signed-in account" });
+      return;
+    }
+    if (room.active !== true) {
       res.status(403).json({ error: "This voice room is closed" });
       return;
     }
@@ -137,21 +177,30 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       return;
     }
 
-    // Speaker authorization comes only from the participant document protected by Firestore rules.
+    // A role alone is not enough: publishing requires a real speaker seat.
     const participantRole = String(participant.role || "").toUpperCase();
-    const canPublish = room.ownerId === uid ||
-      participantRole === "HOST" ||
-      (Number.isInteger(participant.seatIndex) && participant.seatIndex >= 0);
-    const role = canPublish ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
+    const seatIndex = Number(participant.seatIndex);
+    const canPublish =
+      Number.isInteger(seatIndex) &&
+      seatIndex >= 0 &&
+      ["HOST", "ADMIN", "SPEAKER"].includes(participantRole);
+
     const expireSeconds = 3600;
     const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
     const token = RtcTokenBuilder.buildTokenWithUid(
-      appId, appCertificate, channel, uidNum, role, expireSeconds, privilegeExpiredTs
+      appId,
+      appCertificate,
+      channel,
+      0,
+      canPublish ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER,
+      expireSeconds,
+      privilegeExpiredTs
     );
+
     res.set("Cache-Control", "no-store");
-    res.json({ token, channel, uid: uidNum, expiresIn: expireSeconds });
-  } catch (error: any) {
-    const status = Number(error?.status);
+    res.json({ token, channel, uid: 0, expiresIn: expireSeconds, canPublish });
+  } catch (error: unknown) {
+    const status = Number((error as Error & { status?: number })?.status);
     if (status === 403 || status === 404) {
       res.status(403).json({ error: "You are not authorized to access this room" });
       return;
@@ -162,13 +211,27 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
 });
 
 const searchRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
 function stringFilter(field: string, value: string) {
-  return { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } };
+  return {
+    fieldFilter: {
+      field: { fieldPath: field },
+      op: "EQUAL",
+      value: { stringValue: value },
+    },
+  };
 }
 
 app.get("/api/users/search", requireFirebaseAuth, async (req: AuthedRequest, res) => {
   const uid = req.uid!;
   const now = Date.now();
+
+  if (searchRateLimitMap.size > 10_000) {
+    for (const [key, value] of searchRateLimitMap) {
+      if (value.resetAt <= now) searchRateLimitMap.delete(key);
+    }
+  }
+
   const bucket = searchRateLimitMap.get(uid);
   if (bucket && bucket.resetAt > now) {
     if (bucket.count >= 25) {
@@ -188,26 +251,38 @@ app.get("/api/users/search", requireFirebaseAuth, async (req: AuthedRequest, res
 
   try {
     const queries = [rawQuery.toUpperCase(), rawQuery.toLowerCase()];
-    const responses = await Promise.all(queries.map((value, index) => {
-      const field = index === 0 ? "publicId" : "usernameLower";
-      const structuredQuery = {
-        from: [{ collectionId: "profiles" }],
-        where: { compositeFilter: { op: "AND", filters: [
-          stringFilter("visibility", "PUBLIC"),
-          stringFilter(field, value),
-        ] } },
-        limit: 5,
-      };
-      return fetch(`${firestoreBase}:runQuery`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${req.idToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ structuredQuery }),
-      }).then(async response => {
-        const body = await response.json().catch(() => []);
-        if (!response.ok) throw new Error(body?.error?.message || "Profile search failed");
-        return body;
-      });
-    }));
+    const responses = await Promise.all(
+      queries.map((value, index) => {
+        const field = index === 0 ? "publicId" : "usernameLower";
+        const structuredQuery = {
+          from: [{ collectionId: "profiles" }],
+          where: {
+            compositeFilter: {
+              op: "AND",
+              filters: [
+                stringFilter("visibility", "PUBLIC"),
+                stringFilter(field, value),
+              ],
+            },
+          },
+          limit: 5,
+        };
+
+        return fetch(`${firestoreBase}:runQuery`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${req.idToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ structuredQuery }),
+          signal: AbortSignal.timeout(10_000),
+        }).then(async (response) => {
+          const body = await response.json().catch(() => []);
+          if (!response.ok) throw new Error(body?.error?.message || "Profile search failed");
+          return body;
+        });
+      })
+    );
 
     const seen = new Set<string>();
     const results: Array<Record<string, unknown>> = [];
@@ -215,21 +290,23 @@ app.get("/api/users/search", requireFirebaseAuth, async (req: AuthedRequest, res
       for (const row of rows) {
         const doc = row.document;
         if (!doc?.name) continue;
-        const d = documentData(doc);
-        const userId = String(d.userId || doc.name.split("/").pop());
+        const data = documentData(doc);
+        const userId = String(data.userId || doc.name.split("/").pop());
         if (userId === uid || seen.has(userId)) continue;
         seen.add(userId);
         results.push({
           userId,
-          publicId: d.publicId || "",
-          username: d.username || "",
-          avatarUrl: d.avatarUrl || "",
-          level: Number(d.level || 1),
-          membershipTier: d.membershipTier || "STANDARD",
-          online: Boolean(d.online),
+          publicId: data.publicId || "",
+          username: data.username || "",
+          avatarUrl: data.avatarUrl || "",
+          level: Number(data.level || 1),
+          membershipTier: data.membershipTier || "STANDARD",
+          online: Boolean(data.online),
         });
       }
     }
+
+    res.set("Cache-Control", "no-store");
     res.json({ results });
   } catch (error) {
     console.error("Profile search failed", error);
@@ -237,13 +314,7 @@ app.get("/api/users/search", requireFirebaseAuth, async (req: AuthedRequest, res
   }
 });
 
-// Wallet transfers are intentionally paused until a rules-enforced, atomic transfer
-// flow is implemented. Never fall back to an Admin SDK or client-trusted balance.
-app.post("/api/gifts/send", requireFirebaseAuth, (_req, res) => {
-  res.status(503).json({
-    error: "Gift transfers are temporarily unavailable while secure Firestore transactions are being migrated.",
-  });
-});
-
 const port = Number(process.env.PORT || 8080);
-app.listen(port, () => console.log(`NADI EL FAN backend listening on port ${port}`));
+app.listen(port, () => {
+  console.log(`NADI EL FAN backend listening on port ${port}`);
+});
