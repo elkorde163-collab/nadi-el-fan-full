@@ -146,7 +146,7 @@ fun LiveVoiceRoomScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onMicPermissionChanged(granted)
-        pendingMicEnable = granted
+        if (!granted) pendingMicEnable = false
     }
 
     LaunchedEffect(Unit) {
