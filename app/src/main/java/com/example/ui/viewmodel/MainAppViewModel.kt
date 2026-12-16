@@ -134,6 +134,18 @@ class MainAppViewModel(
         }
     }
 
+    fun retryOwnProfileSetup() {
+        viewModelScope.launch {
+            val user = Firebase.auth.currentUser
+            if (user == null || user.uid != currentUserId) return@launch
+            val result = socialRepository.ensureUserInitialized(user)
+            if (result.isFailure) {
+                _bannerMessage.value = result.exceptionOrNull()?.localizedMessage
+                    ?: "Profile setup failed"
+            }
+        }
+    }
+
     fun clearBanner() {
         _bannerMessage.value = null
     }
