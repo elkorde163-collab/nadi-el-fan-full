@@ -210,6 +210,21 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function canAccessRoom(roomId) {
+      let roomPath = /databases/$(database)/documents/rooms/$(roomId);
+      let roomData = get(roomPath).data;
+      return isSignedIn() && exists(roomPath) &&
+             !(request.auth.uid in roomData.bannedUids) &&
+             (roomData.visibility == 'PUBLIC' ||
+              roomData.ownerId == request.auth.uid ||
+              request.auth.uid in roomData.memberUids);
+    }
+
+    function isRoomParticipant(roomId) {
+      let participantPath = /databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid);
+      return canAccessRoom(roomId) && exists(participantPath);
+    }
+
     function isValidRoom(data) {
       return data.ownerId is string && isValidId(data.ownerId) &&
              data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 40 &&
@@ -504,42 +519,52 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
-      allow get: if isValidId(roomId) && isSignedIn() &&
-                    !(request.auth.uid in existing().bannedUids) &&
-                    (existing().visibility == 'PUBLIC' || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow get: if isValidId(roomId) && canAccessRoom(roomId);
       allow list: if isSignedIn() &&
+                     !(request.auth.uid in resource.data.bannedUids) &&
                      (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
       allow create: if isValidId(roomId) && isSignedIn() &&
                        incoming().ownerId == request.auth.uid &&
                        request.auth.uid in incoming().adminUids &&
                        isValidRoom(incoming()) &&
                        incoming().keys().hasAll(['ownerId', 'ownerName', 'title', 'category', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'ownerName', 'ownerAvatarUrl', 'title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'roomPasscodeHash', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['ownerId', 'ownerName', 'ownerAvatarUrl', 'title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'createdAt', 'updatedAt']);
       allow update: if isValidId(roomId) && isSignedIn() && isValidRoom(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt && (
-                         // Owner full room management
                          (request.auth.uid == existing().ownerId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'roomPasscodeHash', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'updatedAt'])) ||
-                         // Assigned Room Admin moderation
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'coverUrl', 'announcement', 'visibility', 'passwordProtected', 'seatCount', 'participantCount', 'active', 'memberUids', 'adminUids', 'bannedUids', 'updatedAt'])) ||
                          (request.auth.uid in existing().adminUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['announcement', 'bannedUids', 'participantCount', 'memberUids', 'updatedAt'])) ||
-                         // Non-banned user joining/leaving room presence count
-                         (!(request.auth.uid in existing().bannedUids) &&
-                          (existing().visibility == 'PUBLIC' || request.auth.uid in existing().memberUids) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'memberUids', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['announcement', 'bannedUids', 'participantCount', 'updatedAt'])) ||
+                         (existing().visibility == 'PUBLIC' &&
+                          !(request.auth.uid in existing().bannedUids) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() <= existing().memberUids.size() + 1 &&
+                          (incoming().memberUids.size() == existing().memberUids.size() ||
+                           request.auth.uid in incoming().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'memberUids', 'updatedAt'])) ||
+                         (existing().visibility == 'PRIVATE' &&
+                          request.auth.uid in existing().memberUids &&
+                          !(request.auth.uid in existing().bannedUids) &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantCount', 'updatedAt']))
                        );
       allow delete: if isValidId(roomId) && isSignedIn() && existing().ownerId == request.auth.uid;
 
       match /participants/{participantId} {
-        allow get: if isValidId(roomId) && isValidId(participantId) && isSignedIn();
-        allow list: if isSignedIn() && resource.data.roomOwnerId is string;
+        allow get: if isValidId(roomId) && isValidId(participantId) && canAccessRoom(roomId);
+        allow list: if isValidId(roomId) && isRoomParticipant(roomId) && resource.data.roomOwnerId is string;
         allow create: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
                          participantId == request.auth.uid &&
                          incoming().userId == request.auth.uid &&
                          isValidRoomParticipant(incoming()) &&
                          existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
                          !(request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUids) &&
+                         (getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.visibility == 'PUBLIC' ||
+                          getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid ||
+                          request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids) &&
+                         incoming().roomOwnerId == getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId &&
+                         incoming().roomAdminUids == getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.adminUids &&
                          (incoming().role == 'LISTENER' ||
                           (incoming().role == 'HOST' && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid)) &&
                          incoming().keys().hasAll(['userId', 'username', 'publicId', 'role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomOwnerId', 'roomAdminUids', 'joinedAt', 'updatedAt']) &&
@@ -549,31 +574,36 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().roomOwnerId == existing().roomOwnerId &&
                          incoming().joinedAt == existing().joinedAt && (
-                           // Host or Admin controls speaker seats, roles, and mute
-                           ((request.auth.uid == existing().roomOwnerId || request.auth.uid in existing().roomAdminUids) &&
+                           ((request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId ||
+                             request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.adminUids) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'roomAdminUids', 'updatedAt'])) ||
-                           // Self audio controls & raise hand (cannot self-promote role)
                            (request.auth.uid == participantId &&
                             (incoming().role == existing().role || (incoming().role == 'LISTENER' && incoming().seatIndex == -1)) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'seatIndex', 'muted', 'speaking', 'handRaised', 'updatedAt']))
                          );
         allow delete: if isValidId(roomId) && isValidId(participantId) && isSignedIn() &&
-                         (participantId == request.auth.uid || existing().roomOwnerId == request.auth.uid || request.auth.uid in existing().roomAdminUids);
+                         (participantId == request.auth.uid ||
+                          request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId ||
+                          request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.adminUids);
       }
 
       match /messages/{messageId} {
-        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn();
-        allow list: if isSignedIn() && resource.data.roomOwnerId is string;
+        allow get: if isValidId(roomId) && isValidId(messageId) && canAccessRoom(roomId);
+        allow list: if isValidId(roomId) && isRoomParticipant(roomId) && resource.data.roomOwnerId is string;
         allow create: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
                          incoming().senderId == request.auth.uid &&
                          isValidRoomMessage(incoming()) &&
                          existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         canAccessRoom(roomId) &&
+                         existsAfter(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid)) &&
+                         incoming().roomOwnerId == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId &&
                          !(request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUids) &&
                          incoming().keys().hasAll(['senderId', 'senderName', 'text', 'type', 'roomOwnerId', 'createdAt']) &&
                          incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatarUrl', 'text', 'type', 'roomOwnerId', 'createdAt']);
         allow update: if false;
         allow delete: if isValidId(roomId) && isValidId(messageId) && isSignedIn() &&
-                         (existing().senderId == request.auth.uid || existing().roomOwnerId == request.auth.uid);
+                         (existing().senderId == request.auth.uid ||
+                          request.auth.uid == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId);
       }
     }
 
