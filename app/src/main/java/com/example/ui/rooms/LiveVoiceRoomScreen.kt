@@ -235,7 +235,15 @@ fun LiveVoiceRoomScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(MidnightViolet.copy(alpha = 0.92f))
+                                .border(
+                                    1.dp,
+                                    ChampagneGold.copy(alpha = 0.26f),
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
