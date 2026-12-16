@@ -172,6 +172,18 @@ test("Public profile creation, filtered query, and anti-escalation update", asyn
     })
   );
 
+  // XP and gift counters cannot be fabricated without a matching atomic gift transaction.
+  await assertFails(
+    alice.collection("profiles").doc(ALICE_UID).update({
+      giftsReceivedCount: 1,
+      xp: 500,
+      level: 1,
+      membershipTier: "STANDARD",
+      lastGiftTransferId: "missing_tx",
+      updatedAt: pastDate(),
+    })
+  );
+
   // Owner can edit bio and visibility
   await assertSucceeds(
     alice.collection("profiles").doc(ALICE_UID).update({
