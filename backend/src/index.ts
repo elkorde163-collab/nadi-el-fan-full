@@ -146,14 +146,25 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       return;
     }
 
-    const [roomDoc, participantDoc] = await Promise.all([
-      firebaseFetch(`rooms/${encodeURIComponent(channel)}`, idToken),
-      firebaseFetch(`rooms/${encodeURIComponent(channel)}/participants/${encodeURIComponent(uid)}`, idToken),
-    ]);
-
+    const roomDoc = await firebaseFetch(`rooms/${encodeURIComponent(channel)}`, idToken);
     if (!roomDoc.name) {
       res.status(404).json({ error: "Voice room not found" });
       return;
+    }
+
+    let participantDoc: any;
+    try {
+      participantDoc = await firebaseFetch(
+        `rooms/${encodeURIComponent(channel)}/participants/${encodeURIComponent(uid)}`,
+        idToken
+      );
+    } catch (error) {
+      const status = Number((error as Error & { status?: number })?.status);
+      if (status === 403 || status === 404) {
+        res.status(403).json({ error: "Join the room before requesting an audio token" });
+        return;
+      }
+      throw error;
     }
     if (!participantDoc.name) {
       res.status(403).json({ error: "Join the room before requesting an audio token" });
@@ -202,7 +213,7 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
   } catch (error: unknown) {
     const status = Number((error as Error & { status?: number })?.status);
     if (status === 403 || status === 404) {
-      res.status(403).json({ error: "You are not authorized to access this room" });
+      res.status(status).json({ error: status === 404 ? "Voice room not found" : "You are not authorized to access this room" });
       return;
     }
     console.error("Agora token generation failed", error);
