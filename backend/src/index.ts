@@ -180,6 +180,11 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       res.status(403).json({ error: "Room participant identity does not match the signed-in account" });
       return;
     }
+    const memberUids: string[] = Array.isArray(room.memberUids) ? room.memberUids : [];
+    if (room.visibility === "PRIVATE" && room.ownerId !== uid && !memberUids.includes(uid)) {
+      res.status(403).json({ error: "This private room requires an owner invitation" });
+      return;
+    }
     if (room.active !== true) {
       res.status(403).json({ error: "This voice room is closed" });
       return;
@@ -193,11 +198,14 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
     // A role alone is not enough: publishing requires a real speaker seat.
     const participantRole = String(participant.role || "").toUpperCase();
     const seatIndex = participant.seatIndex;
+    const roomAdmins: string[] = Array.isArray(room.adminUids) ? room.adminUids : [];
+    const validSeat = typeof seatIndex === "number" &&
+      Number.isInteger(seatIndex) && seatIndex >= 0 &&
+      seatIndex < Number(room.seatCount || 0);
     const canPublish =
-      typeof seatIndex === "number" &&
-      Number.isInteger(seatIndex) &&
-      seatIndex >= 0 &&
-      ["HOST", "ADMIN", "SPEAKER"].includes(participantRole);
+      (participantRole === "HOST" && room.ownerId === uid && validSeat) ||
+      (participantRole === "ADMIN" && roomAdmins.includes(uid) && validSeat) ||
+      (participantRole === "SPEAKER" && validSeat);
 
     const expireSeconds = 300;
     const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
