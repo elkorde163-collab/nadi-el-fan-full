@@ -105,7 +105,7 @@ fun WalletScreen(
     val strings = LocalAppStrings.current
     val wallet = (walletState as? UiState.Success)?.data
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
-    val balance = wallet?.coins ?: 12500L
+    val balance = wallet?.coins ?: 0L
 
     // Privacy rule: derive gift recipients ONLY from accepted friends and authorized conversations
     val authorizedRecipients = remember(friendships, conversations, myProfile?.userId) {
