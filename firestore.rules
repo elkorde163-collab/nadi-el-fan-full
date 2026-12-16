@@ -519,7 +519,9 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
-      allow get: if isValidId(roomId) && canAccessRoom(roomId);
+      allow get: if isValidId(roomId) && isSignedIn() &&
+                    !(request.auth.uid in existing().bannedUids) &&
+                    (existing().visibility == 'PUBLIC' || existing().ownerId == request.auth.uid || request.auth.uid in existing().memberUids);
       allow list: if isSignedIn() &&
                      !(request.auth.uid in resource.data.bannedUids) &&
                      (resource.data.visibility == 'PUBLIC' || resource.data.ownerId == request.auth.uid || request.auth.uid in resource.data.memberUids);
