@@ -24,8 +24,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -86,9 +88,6 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 private object NadiRoutes {
@@ -116,16 +115,6 @@ private object NadiRoutes {
     fun userProfile(userId: String): String = "user_profile/${Uri.encode(userId)}"
 }
 
-private fun authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val auth = Firebase.auth
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-        trySend(firebaseAuth.currentUser)
-    }
-    auth.addAuthStateListener(listener)
-    trySend(auth.currentUser)
-    awaitClose { auth.removeAuthStateListener(listener) }
-}
-
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,9 +128,16 @@ class MainActivity : ComponentActivity() {
             val localSettings by appPreferences.settingsFlow.collectAsStateWithLifecycle(
                 initialValue = LocalAppSettings()
             )
-            val currentUser by remember { authStateFlow() }.collectAsStateWithLifecycle(
-                initialValue = Firebase.auth.currentUser
-            )
+            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+            DisposableEffect(Unit) {
+                val auth = Firebase.auth
+                val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    currentUser = firebaseAuth.currentUser
+                }
+                auth.addAuthStateListener(listener)
+                currentUser = auth.currentUser
+                onDispose { auth.removeAuthStateListener(listener) }
+            }
 
             val isArabic = localSettings.language == "ar"
             val strings = if (isArabic) ArabicStrings else EnglishStrings
@@ -166,7 +162,8 @@ class MainActivity : ComponentActivity() {
                                     scope.launch { appPreferences.setLanguage(next) }
                                 },
                                 onAuthSuccess = {
-                                    // AuthStateListener automatically transitions to authenticated UI
+                                    // Apply the signed-in user immediately; the listener also keeps it in sync.
+                                    Firebase.auth.currentUser?.let { currentUser = it }
                                 }
                             )
                         } else {
