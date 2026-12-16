@@ -185,6 +185,7 @@ class VoiceAudioEngine(context: Context) {
             applySpeakerphone(_state.value.isSpeakerphoneOn)
             try {
                 val token = fetchAgoraTokenIfConfigured(roomId, isBroadcaster)
+                    ?: throw IllegalStateException("Agora token unavailable. Check token server URL and Firebase sign-in.")
                 withContext(Dispatchers.Main) {
                     val config = RtcEngineConfig().apply {
                         mContext = appContext
@@ -215,13 +216,23 @@ class VoiceAudioEngine(context: Context) {
                     }
                     val joinCode = engine.joinChannel(token, roomId, 0, options)
                     if (joinCode != 0) {
-                        Log.w(TAG, "Agora joinChannel returned code=$joinCode")
+                        Log.e(TAG, "Agora joinChannel failed with code=$joinCode")
+                        _state.value = _state.value.copy(
+                            connectionState = VoiceConnectionState.ERROR,
+                            statusDetail = "Agora join failed ($joinCode)"
+                        )
+                        RtcEngine.destroy()
+                        rtcEngine = null
+                    } else {
+                        engine.muteLocalAudioStream(!isBroadcaster || !hasMicPermission)
                     }
-                    engine.muteLocalAudioStream(!isBroadcaster || !hasMicPermission)
                 }
             } catch (e: Throwable) {
-                Log.e(TAG, "Agora join failed, falling back to local hardware mic monitor", e)
-                startLocalMicMonitor(isBroadcaster && hasMicPermission)
+                Log.e(TAG, "Agora join failed", e)
+                _state.value = _state.value.copy(
+                    connectionState = VoiceConnectionState.ERROR,
+                    statusDetail = e.message ?: "Unable to connect to Agora"
+                )
             }
         } else {
             startLocalMicMonitor(isBroadcaster && hasMicPermission)
@@ -259,7 +270,7 @@ class VoiceAudioEngine(context: Context) {
                     JSONObject(body).optString("token").takeIf { it.isNotBlank() }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Token server unreachable, attempting App-ID channel join", e)
+                Log.e(TAG, "Token server request failed", e)
                 null
             }
         }
