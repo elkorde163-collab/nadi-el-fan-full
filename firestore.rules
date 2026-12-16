@@ -210,6 +210,21 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function canAccessRoom(roomId) {
+      let roomPath = /databases/$(database)/documents/rooms/$(roomId);
+      let roomData = get(roomPath).data;
+      return isSignedIn() && exists(roomPath) &&
+             !(request.auth.uid in roomData.bannedUids) &&
+             (roomData.visibility == 'PUBLIC' ||
+              roomData.ownerId == request.auth.uid ||
+              request.auth.uid in roomData.memberUids);
+    }
+
+    function isRoomParticipant(roomId) {
+      let participantPath = /databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid);
+      return canAccessRoom(roomId) && exists(participantPath);
+    }
+
     function isValidRoom(data) {
       return data.ownerId is string && isValidId(data.ownerId) &&
              data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 40 &&
