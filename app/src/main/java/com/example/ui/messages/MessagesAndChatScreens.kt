@@ -95,6 +95,7 @@ import com.example.model.UserProfile
 import com.example.ui.components.NadiAvatar
 import com.example.ui.components.NadiEmptyState
 import com.example.ui.components.NadiGlassCard
+import com.example.ui.components.NadiSectionHeader
 import com.example.ui.theme.AubergineSurface
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ElevatedAubergine
@@ -140,6 +141,15 @@ fun MessagesScreen(
         .filter { it.toUid == myProfile?.userId && it.status == "PENDING" }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        NadiSectionHeader(
+            title = if (strings.isArabic) "مساحة التواصل" else "Your Conversations",
+            subtitle = if (strings.isArabic) {
+                "محادثاتك الخاصة ومجموعاتك وطلبات التواصل"
+            } else {
+                "Private chats, groups and connection requests"
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
