@@ -2,56 +2,97 @@ import "dotenv/config";
 import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import helmet from "helmet";
-import admin from "firebase-admin";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { RtcTokenBuilder, RtcRole } from "agora-token";
-
-admin.initializeApp({
-  credential: admin.credential.applicationDefault(),
-});
-
-// The Android app uses Firebase's default Firestore database.
-const db = getFirestore();
 
 const app = express();
 app.use(helmet());
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "32kb" }));
 
-interface AuthedRequest extends Request {
-  uid?: string;
+const projectId = process.env.FIREBASE_PROJECT_ID || "";
+const webApiKey = process.env.FIREBASE_WEB_API_KEY || "";
+const firestoreBase = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
+
+interface AuthedRequest extends Request { uid?: string; idToken?: string; }
+
+function firestoreValue(value: any): any {
+  if (!value || typeof value !== "object") return value;
+  if ("stringValue" in value) return value.stringValue;
+  if ("integerValue" in value) return Number(value.integerValue);
+  if ("doubleValue" in value) return Number(value.doubleValue);
+  if ("booleanValue" in value) return value.booleanValue;
+  if ("nullValue" in value) return null;
+  if ("timestampValue" in value) return value.timestampValue;
+  if ("arrayValue" in value) return (value.arrayValue.values || []).map(firestoreValue);
+  if ("mapValue" in value) return firestoreFields(value.mapValue.fields || {});
+  return undefined;
+}
+function firestoreFields(fields: Record<string, any>): Record<string, any> {
+  return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
+}
+function documentData(doc: any): Record<string, any> {
+  return firestoreFields(doc?.fields || {});
 }
 
-async function requireFirebaseAuth(
-  req: AuthedRequest,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
+async function firebaseFetch(path: string, idToken: string, init: RequestInit = {}): Promise<any> {
+  const response = await fetch(`${firestoreBase}/${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      "Content-Type": "application/json",
+      ...(init.headers || {}),
+    },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(body?.error?.message || `Firestore request failed (${response.status})`);
+    (error as any).status = response.status;
+    throw error;
+  }
+  return body;
+}
+
+async function requireFirebaseAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization || "";
-  if (!header.startsWith("Bearer ")) {
+  const idToken = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!idToken) {
     res.status(401).json({ error: "Missing Authorization Bearer token" });
     return;
   }
-  const idToken = header.slice("Bearer ".length).trim();
+  if (!projectId || !webApiKey) {
+    res.status(503).json({ error: "Firebase REST authentication is not configured" });
+    return;
+  }
   try {
-    const decoded = await admin.auth().verifyIdToken(idToken);
-    req.uid = decoded.uid;
+    // Identity Toolkit validates the Firebase ID token and returns its verified UID.
+    const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(webApiKey)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    const user = payload?.users?.[0];
+    if (!response.ok || !user?.localId || user.disabled === true) {
+      res.status(401).json({ error: "Invalid Firebase ID token" });
+      return;
+    }
+    req.uid = String(user.localId);
+    req.idToken = idToken;
     next();
-  } catch {
-    res.status(401).json({ error: "Invalid Firebase ID token" });
+  } catch (error) {
+    console.error("Firebase token verification failed", error);
+    res.status(503).json({ error: "Firebase authentication service unavailable" });
   }
 }
 
 app.get("/health", (_req, res) => {
-  res.json({ status: "ok", service: "nadi-el-fan-backend" });
+  res.json({ status: "ok", service: "nadi-el-fan-backend", auth: "firebase-rest" });
 });
 
-/**
- * Generates an Agora RTC token for a verified voice room participant.
- */
 app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res) => {
   try {
     const uid = req.uid!;
+    const idToken = req.idToken!;
     const channel = String(req.query.channel || "").trim();
     const uidNum = Number(req.query.uid ?? 0);
 
@@ -71,36 +112,36 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
       return;
     }
 
-    const roomRef = db.collection("rooms").doc(channel);
-    const [roomSnap, participantSnap] = await Promise.all([
-      roomRef.get(),
-      roomRef.collection("participants").doc(uid).get(),
+    const [roomDoc, participantDoc] = await Promise.all([
+      firebaseFetch(`rooms/${encodeURIComponent(channel)}`, idToken),
+      firebaseFetch(`rooms/${encodeURIComponent(channel)}/participants/${encodeURIComponent(uid)}`, idToken),
     ]);
-    if (!roomSnap.exists) {
+    const room = documentData(roomDoc);
+    const participant = documentData(participantDoc);
+
+    if (!roomDoc.name) {
       res.status(404).json({ error: "Voice room not found" });
       return;
     }
-    if (!participantSnap.exists) {
+    if (!participantDoc.name) {
       res.status(403).json({ error: "Join the room before requesting an audio token" });
       return;
     }
-
-    const roomData = roomSnap.data() || {};
-    const participant = participantSnap.data() || {};
-    if (roomData.active === false) {
+    if (room.active === false) {
       res.status(403).json({ error: "This voice room is closed" });
       return;
     }
-    const bannedUids: string[] = Array.isArray(roomData.bannedUids) ? roomData.bannedUids : [];
+    const bannedUids: string[] = Array.isArray(room.bannedUids) ? room.bannedUids : [];
     if (bannedUids.includes(uid)) {
       res.status(403).json({ error: "You are banned from this voice room" });
       return;
     }
 
-    // Firestore is authoritative; never trust a client-supplied role.
+    // Speaker authorization comes only from the participant document protected by Firestore rules.
     const participantRole = String(participant.role || "").toUpperCase();
-    const canPublish = roomData.ownerId === uid ||
-      ["HOST", "ADMIN", "SPEAKER"].includes(participantRole);
+    const canPublish = room.ownerId === uid ||
+      participantRole === "HOST" ||
+      (Number.isInteger(participant.seatIndex) && participant.seatIndex >= 0);
     const role = canPublish ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER;
     const expireSeconds = 3600;
     const privilegeExpiredTs = Math.floor(Date.now() / 1000) + expireSeconds;
@@ -109,18 +150,22 @@ app.get("/api/agora/token", requireFirebaseAuth, async (req: AuthedRequest, res)
     );
     res.set("Cache-Control", "no-store");
     res.json({ token, channel, uid: uidNum, expiresIn: expireSeconds });
-  } catch (err: unknown) {
-    console.error("Agora token generation failed", err);
-    res.status(500).json({ error: "Unable to generate Agora token" });
+  } catch (error: any) {
+    const status = Number(error?.status);
+    if (status === 403 || status === 404) {
+      res.status(403).json({ error: "You are not authorized to access this room" });
+      return;
+    }
+    console.error("Agora token generation failed", error);
+    res.status(502).json({ error: "Unable to verify room membership with Firestore" });
   }
 });
 
 const searchRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+function stringFilter(field: string, value: string) {
+  return { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } };
+}
 
-/**
- * Exact user search by unique publicId (e.g. NF123456) or exact username.
- * Never returns bulk directories or random account suggestions.
- */
 app.get("/api/users/search", requireFirebaseAuth, async (req: AuthedRequest, res) => {
   const uid = req.uid!;
   const now = Date.now();
@@ -136,105 +181,69 @@ app.get("/api/users/search", requireFirebaseAuth, async (req: AuthedRequest, res
   }
 
   const rawQuery = String(req.query.q || "").trim();
-  if (rawQuery.length < 2) {
+  if (rawQuery.length < 2 || rawQuery.length > 40) {
     res.status(400).json({ error: "Provide an exact Public ID or exact username." });
     return;
   }
 
-  const upper = rawQuery.toUpperCase();
-  const lower = rawQuery.toLowerCase();
-
   try {
-    const [byIdSnap, byNameSnap] = await Promise.all([
-      db
-        .collection("profiles")
-        .where("visibility", "==", "PUBLIC")
-        .where("publicId", "==", upper)
-        .limit(5)
-        .get(),
-      db
-        .collection("profiles")
-        .where("visibility", "==", "PUBLIC")
-        .where("usernameLower", "==", lower)
-        .limit(5)
-        .get(),
-    ]);
+    const queries = [rawQuery.toUpperCase(), rawQuery.toLowerCase()];
+    const responses = await Promise.all(queries.map((value, index) => {
+      const field = index === 0 ? "publicId" : "usernameLower";
+      const structuredQuery = {
+        from: [{ collectionId: "profiles" }],
+        where: { compositeFilter: { op: "AND", filters: [
+          stringFilter("visibility", "PUBLIC"),
+          stringFilter(field, value),
+        ] } },
+        limit: 5,
+      };
+      return fetch(`${firestoreBase}:runQuery`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${req.idToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ structuredQuery }),
+      }).then(async response => {
+        const body = await response.json().catch(() => []);
+        if (!response.ok) throw new Error(body?.error?.message || "Profile search failed");
+        return body;
+      });
+    }));
 
     const seen = new Set<string>();
     const results: Array<Record<string, unknown>> = [];
-    for (const doc of [...byIdSnap.docs, ...byNameSnap.docs]) {
-      if (doc.id === uid || seen.has(doc.id)) continue;
-      seen.add(doc.id);
-      const d = doc.data();
-      results.push({
-        userId: d.userId || doc.id,
-        publicId: d.publicId || "",
-        username: d.username || "",
-        avatarUrl: d.avatarUrl || "",
-        level: Number(d.level || 1),
-        membershipTier: d.membershipTier || "STANDARD",
-        online: Boolean(d.online),
-      });
+    for (const rows of responses) {
+      for (const row of rows) {
+        const doc = row.document;
+        if (!doc?.name) continue;
+        const d = documentData(doc);
+        const userId = String(d.userId || doc.name.split("/").pop());
+        if (userId === uid || seen.has(userId)) continue;
+        seen.add(userId);
+        results.push({
+          userId,
+          publicId: d.publicId || "",
+          username: d.username || "",
+          avatarUrl: d.avatarUrl || "",
+          level: Number(d.level || 1),
+          membershipTier: d.membershipTier || "STANDARD",
+          online: Boolean(d.online),
+        });
+      }
     }
-
     res.json({ results });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Search failed";
-    res.status(500).json({ error: message });
+  } catch (error) {
+    console.error("Profile search failed", error);
+    res.status(502).json({ error: "Unable to search profiles with Firestore" });
   }
 });
 
-/**
- * Server-authoritative virtual gift transfer between wallets.
- */
-app.post("/api/gifts/send", requireFirebaseAuth, async (req: AuthedRequest, res) => {
-  const senderId = req.uid!;
-  const { recipientId, giftId, giftName, costCoins } = req.body || {};
-
-  if (!recipientId || typeof costCoins !== "number" || costCoins <= 0) {
-    res.status(400).json({ error: "Invalid gift transfer payload" });
-    return;
-  }
-  if (recipientId === senderId) {
-    res.status(400).json({ error: "Cannot send a gift to yourself" });
-    return;
-  }
-
-  try {
-    await db.runTransaction(async (tx) => {
-      const senderWalletRef = db.collection("wallets").doc(senderId);
-      const recipientWalletRef = db.collection("wallets").doc(String(recipientId));
-      const senderSnap = await tx.get(senderWalletRef);
-      const currentCoins = Number(senderSnap.data()?.coins || 0);
-      if (currentCoins < costCoins) {
-        throw new Error("Insufficient test coins balance");
-      }
-
-      tx.update(senderWalletRef, {
-        coins: FieldValue.increment(-costCoins),
-        totalSpent: FieldValue.increment(costCoins),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      tx.set(
-        recipientWalletRef,
-        {
-          userId: String(recipientId),
-          coins: FieldValue.increment(costCoins),
-          totalEarned: FieldValue.increment(costCoins),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-    });
-
-    res.json({ ok: true, giftId, giftName, costCoins });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Gift transaction failed";
-    res.status(400).json({ error: message });
-  }
+// Wallet transfers are intentionally paused until a rules-enforced, atomic transfer
+// flow is implemented. Never fall back to an Admin SDK or client-trusted balance.
+app.post("/api/gifts/send", requireFirebaseAuth, (_req, res) => {
+  res.status(503).json({
+    error: "Gift transfers are temporarily unavailable while secure Firestore transactions are being migrated.",
+  });
 });
 
 const port = Number(process.env.PORT || 8080);
-app.listen(port, () => {
-  console.log(`NADI EL FAN backend listening on port ${port}`);
-});
+app.listen(port, () => console.log(`NADI EL FAN backend listening on port ${port}`));
