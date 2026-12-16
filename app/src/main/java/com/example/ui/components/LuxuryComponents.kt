@@ -164,11 +164,11 @@ fun NadiGlassCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(24.dp)
     val containerColor = if (elevated) {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f)
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.97f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
     }
     val baseModifier = if (onClick != null) {
         modifier
@@ -181,8 +181,11 @@ fun NadiGlassCard(
         modifier = baseModifier,
         shape = shape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = if (elevated) 6.dp else 2.dp
+        border = BorderStroke(
+            1.dp,
+            if (elevated) ChampagneGold.copy(alpha = 0.24f) else borderColor.copy(alpha = 0.82f)
+        ),
+        tonalElevation = if (elevated) 8.dp else 3.dp
     ) {
         Column(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -389,11 +392,16 @@ fun NadiTopHeader(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    Column(modifier = modifier.fillMaxWidth()) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.14f))
+    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -503,7 +511,8 @@ fun NadiTopHeader(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), thickness = 0.6.dp)
+        HorizontalDivider(color = ChampagneGold.copy(alpha = 0.20f), thickness = 0.7.dp)
+    }
     }
 }
 
@@ -523,10 +532,17 @@ fun NadiBottomNavigationBar(
     onSelectTab: (MainTab) -> Unit
 ) {
     val strings = LocalAppStrings.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), thickness = 0.8.dp)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.28f)),
+        shadowElevation = 14.dp
+    ) {
         NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f),
+            containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 0.dp,
             modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
