@@ -12,7 +12,7 @@ A bilingual (Arabic RTL & English LTR) luxury social voice platform built with *
 - **Localization & Theme**: Instant **Arabic (RTL)** / **English (LTR)** toggle, Dark Luxury & Light Champagne themes persisted via DataStore and synced to Firestore.
 
 ## Configuration & Secrets
-In Google AI Studio's **Secrets panel** (mapped to `BuildConfig` via `.env.example` / Secrets Gradle Plugin):
+In Google AI Studio's **Secrets panel** (mapped to `BuildConfig` via `.env.example` / Secrets Gradle Plugin), configure the backend's Render environment separately with `FIREBASE_PROJECT_ID`, `FIRESTORE_DATABASE_ID`, `FIREBASE_WEB_API_KEY`, `AGORA_APP_ID`, and `AGORA_APP_CERTIFICATE`. The backend must use the same Firestore database ID configured in `app/src/main/res/values/firebase_applet_config.xml`.
 - `AGORA_APP_ID` *(Optional for local preview; required for multi-device Agora RTC audio channels)*: Your Agora Project App ID from [console.agora.io](https://console.agora.io).
 - `AGORA_TOKEN_SERVER_URL` *(Optional)*: Base URL of the deployed `/backend` service for production Agora token generation.
 
