@@ -735,13 +735,19 @@ fun NotificationsScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("notifications_back")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.close, tint = MaterialTheme.colorScheme.onBackground)
             }
-            Text(
-                text = strings.notifications,
-                style = MaterialTheme.typography.headlineSmall,
-                color = ChampagneGold,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.notifications,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = ChampagneGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (strings.isArabic) "آخر التحديثات والتنبيهات الخاصة بحسابك" else "Updates and activity related to your account",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         LazyColumn(
