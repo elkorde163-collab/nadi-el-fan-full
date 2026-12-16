@@ -20,7 +20,7 @@ if (allowedOrigins.length > 0) {
 }
 
 const projectId = (process.env.FIREBASE_PROJECT_ID || "").trim();
-const databaseId = (process.env.FIRESTORE_DATABASE_ID || "(default)").trim();
+const databaseId = (process.env.FIRESTORE_DATABASE_ID || "").trim();
 const webApiKey = (process.env.FIREBASE_WEB_API_KEY || "").trim();
 const validDatabaseId = databaseId === "(default)" || /^[A-Za-z0-9_-]{1,63}$/.test(databaseId);
 const firestoreBase = projectId && validDatabaseId
@@ -116,7 +116,7 @@ app.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     service: "nadi-el-fan-backend",
-    firebaseConfigured: Boolean(projectId && webApiKey),
+    firebaseConfigured: Boolean(projectId && validDatabaseId && webApiKey),
     agoraConfigured: Boolean(process.env.AGORA_APP_ID && process.env.AGORA_APP_CERTIFICATE),
   });
 });
