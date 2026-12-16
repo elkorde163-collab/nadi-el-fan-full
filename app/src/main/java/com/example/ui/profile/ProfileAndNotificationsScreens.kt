@@ -108,6 +108,8 @@ fun ProfileScreen(
     profile: UserProfile?,
     isOwnProfile: Boolean,
     isAuthorized: Boolean = true,
+    loadError: String? = null,
+    onRetryLoad: () -> Unit = {},
     isFollowing: Boolean = false,
     isFriend: Boolean = false,
     isBlocked: Boolean = false,
@@ -190,8 +192,45 @@ fun ProfileScreen(
     }
 
     if (profile == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = ChampagneGold)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (loadError.isNullOrBlank()) {
+                CircularProgressIndicator(color = ChampagneGold)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = if (strings.isArabic) "جارٍ تحميل الملف الشخصي..." else "Loading profile...",
+                    color = SecondaryMist
+                )
+            } else {
+                Icon(Icons.Filled.Person, contentDescription = null, tint = ChampagneGold, modifier = Modifier.size(42.dp))
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = if (strings.isArabic) "تعذر فتح الملف الشخصي" else "Unable to open profile",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ChampagneGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(loadError, color = SecondaryMist, textAlign = TextAlign.Center)
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onRetryLoad,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryViolet)
+                ) {
+                    Text(if (strings.isArabic) "إعادة المحاولة" else "Try again")
+                }
+                if (onBack != null) {
+                    TextButton(onClick = onBack) {
+                        Text(strings.close, color = PrimaryIvory)
+                    }
+                }
+            }
         }
         return
     }
