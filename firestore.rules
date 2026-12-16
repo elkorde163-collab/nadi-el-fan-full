@@ -377,10 +377,16 @@ service cloud.firestore {
                           (incoming().friendsCount == existing().friendsCount + 1 || incoming().friendsCount == existing().friendsCount - 1)) ||
                          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt']) &&
                           (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1)) ||
-                         // Gift receipt XP/gift counter sync
-                         (incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'xp', 'level', 'membershipTier', 'updatedAt']) &&
+                         // Gift XP and counters must match an atomic gift ledger transfer.
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['giftsReceivedCount', 'xp', 'level', 'membershipTier', 'updatedAt', 'lastGiftTransferId']) &&
                           incoming().giftsReceivedCount == existing().giftsReceivedCount + 1 &&
-                          incoming().xp >= existing().xp && incoming().xp <= existing().xp + 5000)
+                          incoming().xp > existing().xp && incoming().xp <= existing().xp + 5000 &&
+                          incoming().lastGiftTransferId is string &&
+                          existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)) &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.type == 'GIFT_SENT' &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.senderId == request.auth.uid &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.recipientId == userId &&
+                          getAfter(/databases/$(database)/documents/transactions/$(incoming().lastGiftTransferId)).data.amount == incoming().xp - existing().xp)
                        );
       allow delete: if isValidId(userId) && isOwner(userId);
     }
@@ -422,7 +428,7 @@ service cloud.firestore {
                        incoming().senderId == request.auth.uid &&
                        request.auth.uid in incoming().participantUids &&
                        isValidTransaction(incoming()) &&
-                       (incoming().type == 'STARTER_BONUS' || validAtomicGiftTransaction(txId)) &&
+                       validAtomicGiftTransaction(txId) &&
                        incoming().keys().hasAll(['senderId', 'senderName', 'recipientId', 'recipientName', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']) &&
                        incoming().keys().hasOnly(['senderId', 'senderName', 'recipientId', 'recipientName', 'roomId', 'giftId', 'giftName', 'amount', 'type', 'participantUids', 'createdAt']);
       allow update, delete: if false;
