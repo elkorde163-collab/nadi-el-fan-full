@@ -561,6 +561,9 @@ service cloud.firestore {
                          incoming().userId == request.auth.uid &&
                          isValidRoomParticipant(incoming()) &&
                          existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         canAccessRoom(roomId) &&
+                         incoming().roomOwnerId == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId &&
+                         incoming().roomAdminUids == get(/databases/$(database)/documents/rooms/$(roomId)).data.adminUids &&
                          !(request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUids) &&
                          (incoming().role == 'LISTENER' ||
                           (incoming().role == 'HOST' && getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId == request.auth.uid)) &&
@@ -593,6 +596,9 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          isValidRoomMessage(incoming()) &&
                          existsAfter(/databases/$(database)/documents/rooms/$(roomId)) &&
+                         canAccessRoom(roomId) &&
+                         existsAfter(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid)) &&
+                         incoming().roomOwnerId == get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerId &&
                          !(request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.bannedUids) &&
                          incoming().keys().hasAll(['senderId', 'senderName', 'text', 'type', 'roomOwnerId', 'createdAt']) &&
                          incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatarUrl', 'text', 'type', 'roomOwnerId', 'createdAt']);
@@ -636,13 +642,7 @@ service cloud.firestore {
                          );
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() && existing().senderId == request.auth.uid;
       }
-    }
-
-    match /groups/{groupId} {
-      allow get: if isValidId(groupId) && isSignedIn() && request.auth.uid in existing().memberUids;
-      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
-      allow create: if isValidId(groupId) && isSignedIn() &&
-                       incoming().ownerId == request.auth.uid &&
+           incoming().ownerId == request.auth.uid &&
                        request.auth.uid in incoming().adminUids &&
                        request.auth.uid in incoming().memberUids &&
                        isValidChatGroup(incoming()) &&
