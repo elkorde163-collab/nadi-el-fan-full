@@ -114,6 +114,10 @@ class MainAppViewModel(
     val authorizedProfiles: StateFlow<Map<String, UserProfile>> = _authorizedProfiles.asStateFlow()
 
     private val _authorizedRoomUserIds = MutableStateFlow<Set<String>>(emptySet())
+    val authorizedRoomUserIds: StateFlow<Set<String>> = _authorizedRoomUserIds.asStateFlow()
+
+    private val _profileLoadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val profileLoadErrors: StateFlow<Map<String, String>> = _profileLoadErrors.asStateFlow()
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
@@ -126,6 +130,18 @@ class MainAppViewModel(
                 if (res.isFailure) {
                     _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Profile setup failed"
                 }
+            }
+        }
+    }
+
+    fun retryOwnProfileSetup() {
+        viewModelScope.launch {
+            val user = Firebase.auth.currentUser
+            if (user == null || user.uid != currentUserId) return@launch
+            val result = socialRepository.ensureUserInitialized(user)
+            if (result.isFailure) {
+                _bannerMessage.value = result.exceptionOrNull()?.localizedMessage
+                    ?: "Profile setup failed"
             }
         }
     }
@@ -184,12 +200,24 @@ class MainAppViewModel(
 
     fun loadAuthorizedProfile(targetUid: String) {
         if (targetUid.isBlank() || !isProfileAuthorized(targetUid)) return
+        if (_authorizedProfiles.value.containsKey(targetUid)) return
         viewModelScope.launch {
-            socialRepository.fetchProfileById(targetUid).onSuccess { fetched ->
-                if (fetched != null) {
-                    _authorizedProfiles.value = _authorizedProfiles.value + (targetUid to fetched)
+            _profileLoadErrors.value = _profileLoadErrors.value - targetUid
+            socialRepository.fetchProfileById(targetUid)
+                .onSuccess { fetched ->
+                    if (fetched != null) {
+                        _authorizedProfiles.value = _authorizedProfiles.value + (targetUid to fetched)
+                        _profileLoadErrors.value = _profileLoadErrors.value - targetUid
+                    } else {
+                        _profileLoadErrors.value = _profileLoadErrors.value +
+                            (targetUid to "لم يتم العثور على بيانات هذا الحساب.")
+                    }
                 }
-            }
+                .onFailure { error ->
+                    Log.w(TAG, "Unable to load authorized profile $targetUid", error)
+                    _profileLoadErrors.value = _profileLoadErrors.value +
+                        (targetUid to (error.localizedMessage ?: "تعذر تحميل الملف الشخصي. تحقق من الاتصال ثم أعد المحاولة."))
+                }
         }
     }
 

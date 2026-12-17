@@ -78,6 +78,7 @@ class WalletRepository(
             val recipientWalletRef = db.collection("wallets").document(recipientId)
             val recipientProfileRef = db.collection("profiles").document(recipientId)
             val txRef = db.collection("transactions").document()
+            val transferId = txRef.id
 
             db.runTransaction { tx ->
                 val senderSnap = tx.get(senderWalletRef)
@@ -88,28 +89,33 @@ class WalletRepository(
                 }
                 val recWalletSnap = tx.get(recipientWalletRef)
                 val recProfileSnap = tx.get(recipientProfileRef)
+                if (!recWalletSnap.exists()) {
+                    throw IllegalStateException("Recipient wallet is not initialized")
+                }
 
                 tx.update(
                     senderWalletRef,
                     mapOf(
                         "coins" to (currentCoins - gift.cost),
                         "totalSpent" to (currentSpent + gift.cost),
+                        "lastTransferId" to transferId,
+                        "lastTransferRecipientId" to recipientId,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
 
-                if (recWalletSnap.exists()) {
-                    val recCoins = recWalletSnap.getLong("coins") ?: 0L
-                    val recEarned = recWalletSnap.getLong("totalEarned") ?: 0L
-                    tx.update(
-                        recipientWalletRef,
-                        mapOf(
-                            "coins" to (recCoins + gift.cost),
-                            "totalEarned" to (recEarned + gift.cost),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                val recCoins = recWalletSnap.getLong("coins") ?: 0L
+                val recEarned = recWalletSnap.getLong("totalEarned") ?: 0L
+                tx.update(
+                    recipientWalletRef,
+                    mapOf(
+                        "coins" to (recCoins + gift.cost),
+                        "totalEarned" to (recEarned + gift.cost),
+                        "lastTransferId" to transferId,
+                        "lastTransferSenderId" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
-                }
+                )
 
                 if (recProfileSnap.exists()) {
                     val recXp = (recProfileSnap.getLong("xp") ?: 0L) + gift.cost
@@ -127,6 +133,7 @@ class WalletRepository(
                             "xp" to recXp,
                             "level" to newLevel,
                             "membershipTier" to newTier,
+                            "lastGiftTransferId" to transferId,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -158,7 +165,9 @@ class WalletRepository(
                     "roomOwnerId" to roomOwnerId,
                     "createdAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                db.collection("rooms").document(roomId).collection("messages").document().set(roomMsgPayload).await()
+                runCatching {
+                    db.collection("rooms").document(roomId).collection("messages").document().set(roomMsgPayload).await()
+                }
             }
 
             val notifPayload = mapOf(
@@ -172,7 +181,9 @@ class WalletRepository(
                 "read" to false,
                 "createdAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
-            db.collection("notifications").document().set(notifPayload).await()
+            runCatching {
+                db.collection("notifications").document().set(notifPayload).await()
+            }
 
             Result.success(Unit)
         } catch (e: CancellationException) {

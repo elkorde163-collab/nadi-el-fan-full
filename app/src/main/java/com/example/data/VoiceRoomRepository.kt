@@ -148,8 +148,6 @@ class VoiceRoomRepository(
             val safeCategory = if (category in listOf("Music", "Culture", "Fun", "Talk", "Poetry")) category else "Music"
             val safeVisibility = if (visibility == "PRIVATE") "PRIVATE" else "PUBLIC"
             val safeSeats = seatCount.coerceIn(4, 12).toLong()
-            val hasPassword = passcode.isNotBlank()
-            val passHash = if (hasPassword) hashPasscode(passcode) else ""
 
             val safeOwnerName = owner.username.trim().ifBlank { "Nadi Member" }.take(40)
             val safePublicId = owner.publicId.trim().ifBlank { "NF100000" }.take(16)
@@ -164,8 +162,7 @@ class VoiceRoomRepository(
                 "category" to safeCategory,
                 "announcement" to announcement.trim().take(240),
                 "visibility" to safeVisibility,
-                "passwordProtected" to hasPassword,
-                "roomPasscodeHash" to passHash.takeIf { it.isNotBlank() },
+                "passwordProtected" to false,
                 "seatCount" to safeSeats,
                 "participantCount" to 1L,
                 "active" to true,
@@ -229,11 +226,8 @@ class VoiceRoomRepository(
             if (uid in room.bannedUids) {
                 return Result.failure(IllegalStateException("You are banned from this room"))
             }
-            if (room.passwordProtected && room.ownerId != uid) {
-                val enteredHash = hashPasscode(enteredPasscode)
-                if (enteredHash != room.roomPasscodeHash) {
-                    return Result.failure(IllegalArgumentException("Incorrect room passcode"))
-                }
+            if (room.visibility == "PRIVATE" && room.ownerId != uid && uid !in room.memberUids) {
+                return Result.failure(IllegalStateException("This private room requires an invitation from its owner."))
             }
             val roomRef = db.collection("rooms").document(room.id)
             val partRef = roomRef.collection("participants").document(uid)
@@ -241,6 +235,13 @@ class VoiceRoomRepository(
             val isOwner = room.ownerId == uid
 
             val batch = db.batch()
+            if (room.ownerId == uid && (room.passwordProtected || room.roomPasscodeHash.isNotBlank())) {
+                batch.update(roomRef, mapOf(
+                    "passwordProtected" to false,
+                    "roomPasscodeHash" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ))
+            }
             if (!existingPart.exists()) {
                 val partPayload = mapOf(
                     "userId" to uid,
@@ -262,7 +263,7 @@ class VoiceRoomRepository(
                     roomRef,
                     mapOf(
                         "participantCount" to FieldValue.increment(1),
-                        "memberUids" to FieldValue.arrayUnion(uid),
+                        "memberUids" to if (room.visibility == "PUBLIC") FieldValue.arrayUnion(uid) else room.memberUids,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -543,6 +544,12 @@ class VoiceRoomRepository(
 
     suspend fun inviteUserToRoom(room: VoiceRoom, sender: UserProfile, targetUid: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid != room.ownerId && uid !in room.adminUids) {
+            return Result.failure(IllegalStateException("Only the room owner or an admin can invite members"))
+        }
+        if (targetUid.isBlank() || targetUid == uid) {
+            return Result.failure(IllegalArgumentException("Invalid room invite target"))
+        }
         return try {
             db.collection("rooms").document(room.id).update(
                 mapOf(
@@ -550,19 +557,21 @@ class VoiceRoomRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            db.collection("notifications").document().set(
-                mapOf(
-                    "recipientId" to targetUid,
-                    "senderId" to uid,
-                    "senderName" to sender.username.take(40),
-                    "type" to "ROOM_INVITE",
-                    "title" to "Voice Room Invitation",
-                    "body" to "${sender.username} invited you to join '${room.title}'",
-                    "targetId" to room.id,
-                    "read" to false,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            runCatching {
+                db.collection("notifications").document().set(
+                    mapOf(
+                        "recipientId" to targetUid,
+                        "senderId" to uid,
+                        "senderName" to sender.username.take(40),
+                        "type" to "ROOM_INVITE",
+                        "title" to "Voice Room Invitation",
+                        "body" to "${sender.username} invited you to join '${room.title}'",
+                        "targetId" to room.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
