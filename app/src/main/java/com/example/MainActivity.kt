@@ -145,8 +145,7 @@ private fun HomeContent(onOpenRooms: () -> Unit) {
         ) {
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("مرحبًا بك في نادي الفن", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("اكتشف الأصوات
-والحكايات التي تجمعنا", color = White, fontSize = 25.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+                Text("اكتشف الأصوات\nوالحكايات التي تجمعنا", color = White, fontSize = 25.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
                 Text("ادخل غرفة مباشرة، تعرّف على أشخاص جدد، وشارك الحوار باحترام.", color = SoftText, fontSize = 14.sp, lineHeight = 23.sp)
                 Button(
                     onClick = onOpenRooms,
